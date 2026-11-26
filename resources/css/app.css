@@ -9,3 +9,355 @@
     --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
         'Segoe UI Symbol', 'Noto Color Emoji';
 }
+
+:root {
+    color-scheme: light;
+}
+
+/* Visually hidden utility that reveals focusable skip links when focused */
+.visually-hidden:where(:not(:focus-within, :active)) {
+    position: absolute !important;
+    clip-path: inset(50%) !important;
+    overflow: hidden !important;
+    width: 1px !important;
+    height: 1px !important;
+    margin: -1px !important;
+    padding: 0 !important;
+    border: 0 !important;
+    white-space: nowrap !important;
+}
+
+.skip-link:focus-visible {
+    position: fixed;
+    top: 0.75rem;
+    left: 0.75rem;
+    z-index: 60;
+    padding: 0.5rem 0.875rem;
+    border-radius: 0.75rem;
+    background-color: #1c1917;
+    color: #fbbf24;
+    font-size: 0.75rem;
+    font-weight: 600;
+    box-shadow: 0 10px 25px rgb(0 0 0 / 0.25);
+}
+
+/* High-contrast focus ring across interactive controls */
+:where(a:any-link, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid #b45309;
+    outline-offset: 2px;
+}
+
+/* Native <dialog> modal scroll containment & top-layer transitions */
+dialog:modal {
+    overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+    background-color: rgb(12 10 9 / 0);
+    backdrop-filter: blur(4px);
+    transition-property: background-color, display, overlay;
+    transition-duration: 0.22s;
+    transition-timing-function: ease-out;
+    transition-behavior: allow-discrete;
+}
+
+dialog[open]::backdrop {
+    background-color: rgb(12 10 9 / 0.6);
+
+    @starting-style {
+        background-color: rgb(12 10 9 / 0);
+    }
+}
+
+dialog.modern-dialog {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    border: 0;
+    background: transparent;
+    max-height: calc(100dvh - 1rem);
+    opacity: 0;
+    transition-property: opacity, transform, display, overlay;
+    transition-duration: 0.22s;
+    transition-timing-function: ease-out;
+    transition-behavior: allow-discrete;
+
+    @media (prefers-reduced-motion: no-preference) {
+        transform: scale(0.96);
+    }
+}
+
+dialog.modern-dialog[open] {
+    opacity: 1;
+
+    @starting-style {
+        opacity: 0;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+        transform: scale(1);
+
+        @starting-style {
+            transform: scale(0.96);
+        }
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    dialog.modern-dialog,
+    dialog::backdrop,
+    [popover].toast-popover {
+        transition-duration: 0.08s;
+    }
+
+    *,
+    *::before,
+    *::after {
+        scroll-behavior: auto !important;
+    }
+}
+
+/* Popover API manual toast notifications */
+[popover].toast-popover {
+    position: fixed;
+    inset: auto 1.25rem 1.25rem auto;
+    margin: 0;
+    max-width: min(26rem, calc(100vw - 2.5rem));
+    opacity: 0;
+    transition-property: opacity, transform, display, overlay;
+    transition-duration: 0.2s;
+    transition-timing-function: ease-out;
+    transition-behavior: allow-discrete;
+
+    @media (prefers-reduced-motion: no-preference) {
+        transform: translateY(0.5rem);
+    }
+}
+
+[popover].toast-popover:is(:popover-open, .\:popover-open) {
+    opacity: 1;
+
+    @starting-style {
+        opacity: 0;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+        transform: translateY(0);
+
+        @starting-style {
+            transform: translateY(0.5rem);
+        }
+    }
+}
+
+/* Accessible native HTML switch control with progressive fallback styling */
+input[type="checkbox"][switch] {
+    --switch-accent: #d97706;
+    accent-color: var(--switch-accent);
+    cursor: pointer;
+    flex-shrink: 0;
+    margin: 0;
+}
+
+input[type="checkbox"][switch].switch-emerald {
+    --switch-accent: #059669;
+}
+
+@supports not selector(:has(*)) {
+    /* Older fallback kept minimal; main fallback uses standard appearance below */
+}
+
+input[type="checkbox"][switch]:not(:where([switch])) {
+    appearance: checkbox;
+}
+
+/* Progressive visual switch for browsers without native <input switch> rendering */
+@supports not (accent-color: auto) {
+    input[type="checkbox"][switch] {
+        min-width: 2.75rem;
+        min-height: 1.5rem;
+    }
+}
+
+html.no-native-switch input[type="checkbox"][switch] {
+    appearance: none;
+    position: relative;
+    width: 2.75rem;
+    height: 1.5rem;
+    border-radius: 9999px;
+    background-color: #d6d3d1;
+    transition: background-color 0.18s ease-in-out;
+}
+
+html.no-native-switch input[type="checkbox"][switch]::after {
+    content: "";
+    position: absolute;
+    top: 0.125rem;
+    left: 0.125rem;
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: 9999px;
+    background-color: #ffffff;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.2);
+    transition: transform 0.18s ease-in-out;
+}
+
+html.no-native-switch input[type="checkbox"][switch]:checked {
+    background-color: var(--switch-accent);
+}
+
+html.no-native-switch input[type="checkbox"][switch]:checked::after {
+    transform: translateX(1.25rem);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html.no-native-switch input[type="checkbox"][switch],
+    html.no-native-switch input[type="checkbox"][switch]::after {
+        transition: none;
+    }
+}
+
+/* Accessible tabs selected indicator (works in Forced Colors Mode via border-block-end) */
+[role="tab"] {
+    position: relative;
+}
+
+[role="tab"][aria-selected="true"]::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    border-block-end: 2px solid var(--tab-accent, #1877f2);
+}
+
+/* Semantic indeterminate <progress> loading spinner */
+@property --arc-start {
+    syntax: "<angle>";
+    inherits: false;
+    initial-value: 0deg;
+}
+
+@property --arc-end {
+    syntax: "<angle>";
+    inherits: false;
+    initial-value: 0deg;
+}
+
+@property --progress-dash-animation {
+    syntax: "*";
+    inherits: false;
+    initial-value: , progress-dash 2.4s ease-in-out infinite;
+}
+
+progress.loading-spinner:indeterminate {
+    --_from: calc(90deg + var(--arc-start, 0deg));
+    --_to: calc(90deg + var(--arc-end, 158deg));
+    --size: 1rem;
+    --thickness: 2px;
+    --spinner-color: currentColor;
+    --track-color: rgb(255 255 255 / 0.25);
+    --_used-spinner-duration: 1.1s;
+
+    position: relative;
+    width: var(--size);
+    height: var(--size);
+    border-radius: 50%;
+    appearance: none;
+    background: conic-gradient(
+            from var(--_from),
+            var(--spinner-color) calc(var(--_to) - var(--_from)),
+            transparent 0
+        )
+        var(--track-color);
+    animation:
+        progress-spin var(--_used-spinner-duration) linear infinite
+        var(--progress-dash-animation, );
+
+    @supports (background-clip: border-area) {
+        background-clip: border-area;
+        border: var(--thickness) solid transparent;
+        background-origin: border-box;
+    }
+
+    @supports not (background-clip: border-area) {
+        --clip-boundary: calc(100% - var(--thickness));
+        mask-image: radial-gradient(
+            farthest-side,
+            transparent var(--clip-boundary),
+            black var(--clip-boundary)
+        );
+        border: 0;
+    }
+
+    @media (forced-colors: active) {
+        forced-color-adjust: none;
+        --spinner-color: CanvasText;
+        --track-color: Canvas;
+    }
+}
+
+progress.loading-spinner:indeterminate::-webkit-progress-bar,
+progress.loading-spinner:indeterminate::-webkit-progress-value,
+progress.loading-spinner:indeterminate::-moz-progress-bar {
+    display: none;
+    background: none;
+}
+
+@keyframes progress-spin {
+    to {
+        rotate: 1turn;
+    }
+}
+
+@keyframes progress-dash {
+    from {
+        --arc-start: 0deg;
+        --arc-end: 3deg;
+    }
+    50% {
+        --arc-start: 100deg;
+        --arc-end: 358deg;
+    }
+    to {
+        --arc-start: 360deg;
+        --arc-end: 363deg;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    progress.loading-spinner:indeterminate {
+        --_used-spinner-duration: 6s;
+        --progress-dash-animation: ;
+        --arc-end: 158deg;
+    }
+}
+
+/* Standardized custom scrollbars with contrast >= 3:1 and WebKit fallback */
+.custom-scroller {
+    --scrollbar-thumb: #78716c;
+    --scrollbar-track: #f5f5f4;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+    .custom-scroller {
+        scrollbar-width: auto;
+    }
+
+    .custom-scroller::-webkit-scrollbar {
+        width: 8px;
+        height: 8px;
+    }
+
+    .custom-scroller::-webkit-scrollbar-thumb {
+        background: var(--scrollbar-thumb);
+        border-radius: 9999px;
+    }
+
+    .custom-scroller::-webkit-scrollbar-track {
+        background: var(--scrollbar-track);
+    }
+}

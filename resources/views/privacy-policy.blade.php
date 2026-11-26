@@ -3,23 +3,28 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Privacy Policy &mdash; áscents FRAGRANCE</title>
-    <script src="https://cdn.tailwindcss.com"></script>
+    <meta name="referrer" content="strict-origin-when-cross-origin">
+    <title>Privacy Policy | áscents FRAGRANCE</title>
+    @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
 <body class="min-h-full text-stone-800 antialiased py-12 px-4 sm:px-6 lg:px-8">
     <main class="max-w-3xl mx-auto bg-white rounded-2xl border border-stone-200 shadow-sm overflow-hidden">
-        <div class="bg-stone-950 text-stone-100 px-8 py-6 border-b border-stone-800 flex items-center justify-between">
-            <div class="flex items-center gap-3.5">
-                <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-400 to-amber-600 flex items-center justify-center text-stone-950 font-serif font-bold text-lg">
-                    á
-                </div>
-                <div>
-                    <h1 class="text-base font-semibold text-white tracking-wide">áscents FRAGRANCE</h1>
-                    <p class="text-xs text-stone-400">Privacy Policy &amp; Data Deletion Instructions</p>
+        <header class="bg-stone-950 text-stone-100 px-8 py-6 border-b border-stone-800 flex items-center justify-between gap-4">
+            <div class="flex items-center gap-4">
+                <img
+                    src="{{ asset('images/brand/ascents-logo.png') }}"
+                    alt="áscents FRAGRANCE"
+                    width="1024"
+                    height="353"
+                    class="h-10 w-auto object-contain brightness-0 invert"
+                />
+                <div class="border-l border-stone-800 pl-4">
+                    <h1 class="text-sm font-semibold text-white tracking-wide">Privacy Policy</h1>
+                    <p class="text-xs text-stone-400">Data Deletion &amp; Messaging Notice</p>
                 </div>
             </div>
-            <span class="text-xs text-stone-400">Effective: {{ now()->format('F Y') }}</span>
-        </div>
+            <span class="text-xs text-stone-400 shrink-0">Effective: {{ now()->format('F Y') }}</span>
+        </header>
 
         <div class="p-8 space-y-6 text-sm leading-relaxed text-stone-700">
             <section class="space-y-2">
@@ -57,12 +62,11 @@
                 <p>Upon receiving a deletion request, all associated conversation records are permanently removed within 24 hours.</p>
             </section>
 
-            <div class="pt-4 border-t border-stone-200 flex items-center justify-between text-xs text-stone-500">
+            <footer class="pt-4 border-t border-stone-200 flex items-center justify-between text-xs text-stone-500">
                 <span>&copy; {{ now()->year }} áscents FRAGRANCE. All rights reserved.</span>
                 <span>Contact: +63 977 762 9410</span>
-            </div>
+            </footer>
         </div>
     </main>
 </body>
 </html>
-

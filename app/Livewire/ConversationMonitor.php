@@ -3,25 +3,69 @@
 namespace App\Livewire;
 
 use App\Models\Conversation;
+use Illuminate\Support\Facades\Http;
 use Livewire\Component;
+use Throwable;
 
 class ConversationMonitor extends Component
 {
     public ?int $selectedConversationId = null;
 
+    public bool $showThreadModal = false;
+
+    public string $modalTab = 'thread';
+
+    public ?int $pendingTakeoverConversationId = null;
+
+    public bool $showTakeoverConfirmModal = false;
+
     public string $search = '';
 
     public string $filterStatus = 'all';
 
-    public function mount(): void
-    {
-        $first = Conversation::latest('updated_at')->first();
-        $this->selectedConversationId = $first?->id;
-    }
+    public ?string $profileSyncNotice = null;
 
     public function selectConversation(int $conversationId): void
     {
         $this->selectedConversationId = $conversationId;
+        $this->modalTab = 'thread';
+        $this->profileSyncNotice = null;
+        $this->showThreadModal = true;
+    }
+
+    public function closeThreadModal(): void
+    {
+        $this->showThreadModal = false;
+        $this->profileSyncNotice = null;
+    }
+
+    public function setModalTab(string $tab): void
+    {
+        if (in_array($tab, ['thread', 'details'], true)) {
+            $this->modalTab = $tab;
+        }
+    }
+
+    public function requestTakeoverConfirmation(int $conversationId): void
+    {
+        $this->pendingTakeoverConversationId = $conversationId;
+        $this->showTakeoverConfirmModal = true;
+    }
+
+    public function cancelTakeoverConfirmation(): void
+    {
+        $this->showTakeoverConfirmModal = false;
+        $this->pendingTakeoverConversationId = null;
+    }
+
+    public function confirmTakeoverToggle(): void
+    {
+        if ($this->pendingTakeoverConversationId !== null) {
+            $this->toggleHumanTakeover($this->pendingTakeoverConversationId);
+        }
+
+        $this->showTakeoverConfirmModal = false;
+        $this->pendingTakeoverConversationId = null;
     }
 
     public function toggleHumanTakeover(int $conversationId): void
@@ -33,14 +77,70 @@ class ConversationMonitor extends Component
         ]);
     }
 
+    public function syncClientProfile(int $conversationId): void
+    {
+        $this->profileSyncNotice = null;
+        $conversation = Conversation::findOrFail($conversationId);
+
+        $pageAccessToken = config('services.meta.page_access_token');
+        $graphVersion = config('services.meta.graph_version', 'v21.0');
+
+        if (empty($pageAccessToken) || $pageAccessToken === 'your_meta_page_access_token_here') {
+            $this->profileSyncNotice = 'META_PAGE_ACCESS_TOKEN is not configured in .env yet.';
+
+            return;
+        }
+
+        try {
+            $fields = $conversation->platform === 'instagram' ? 'name,username' : 'first_name,last_name';
+
+            $response = Http::timeout(8)->get(
+                "https://graph.facebook.com/{$graphVersion}/{$conversation->sender_psid}",
+                [
+                    'fields' => $fields,
+                    'access_token' => $pageAccessToken,
+                ]
+            );
+
+            if (! $response->successful()) {
+                $errorMessage = data_get($response->json(), 'error.message', 'Unable to fetch profile from Meta Graph API.');
+                $this->profileSyncNotice = "Graph API notice: {$errorMessage}";
+
+                return;
+            }
+
+            $payload = $response->json();
+            $fullName = trim((string) data_get($payload, 'name', ''));
+            if ($fullName === '') {
+                $fullName = trim(data_get($payload, 'first_name', '').' '.data_get($payload, 'last_name', ''));
+            }
+            $username = ltrim(trim((string) data_get($payload, 'username', '')), '@');
+
+            $conversation->update([
+                'client_name' => $fullName !== '' ? $fullName : $conversation->client_name,
+                'client_username' => $username !== '' ? $username : $conversation->client_username,
+            ]);
+
+            $this->profileSyncNotice = 'Client profile synced from Meta Graph API.';
+        } catch (Throwable $e) {
+            $this->profileSyncNotice = 'Profile sync failed: '.$e->getMessage();
+        }
+    }
+
     public function render()
     {
         $conversationsQuery = Conversation::with('latestMessage')
             ->withCount('messages')
             ->latest('updated_at');
 
-        if ($this->search !== '') {
-            $conversationsQuery->where('sender_psid', 'like', '%'.trim($this->search).'%');
+        if (trim($this->search) !== '') {
+            $rawTerm = trim($this->search);
+            $cleanUsernameTerm = ltrim($rawTerm, '@');
+
+            $conversationsQuery->where(function ($query) use ($rawTerm, $cleanUsernameTerm) {
+                $query->where('client_name', 'like', "%{$rawTerm}%")
+                    ->orWhere('client_username', 'like', "%{$cleanUsernameTerm}%");
+            });
         }
 
         if ($this->filterStatus === 'paused') {
@@ -52,13 +152,19 @@ class ConversationMonitor extends Component
         $conversations = $conversationsQuery->get();
 
         $selectedConversation = $this->selectedConversationId
-            ? Conversation::with(['messages' => fn ($q) => $q->oldest('id')])->find($this->selectedConversationId)
-            : $conversations->first();
+            ? Conversation::withCount('messages')
+                ->with(['messages' => fn ($q) => $q->oldest('id')])
+                ->find($this->selectedConversationId)
+            : null;
+
+        $pendingTakeoverConversation = $this->pendingTakeoverConversationId
+            ? Conversation::find($this->pendingTakeoverConversationId)
+            : null;
 
         return view('livewire.conversation-monitor', [
             'conversations' => $conversations,
             'selectedConversation' => $selectedConversation,
+            'pendingTakeoverConversation' => $pendingTakeoverConversation,
         ]);
     }
 }
-

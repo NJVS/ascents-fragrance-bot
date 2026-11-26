@@ -202,44 +202,64 @@ PROMPT;
         $conv1 = Conversation::updateOrCreate(
             ['sender_psid' => '7948201948271645'],
             [
+                'client_name' => 'Maria Santos',
+                'client_username' => 'maria.santos',
                 'platform' => 'messenger',
                 'is_paused_for_human' => false,
             ]
         );
 
         $conv1->messages()->delete();
-        Message::create([
-            'conversation_id' => $conv1->id,
-            'role' => 'user',
-            'content' => 'Hi! How much is your Perfume Bar and Home Spray Bar for 100 guests? And what scents are available?',
-        ]);
+        $conv1Messages = [
+            ['role' => 'user', 'content' => 'Hi! How much po are your Perfume Bar packages for our wedding?'],
+            ['role' => 'model', 'content' => "Hi Maria! Packages start at 3,900php! Would you like a detailed price list? Kindly click the link here for more details.\n\nRates and Packages:\nhttps://tinyurl.com/mv92jn8f\n\n✨ Please note that our rates are subject to change. Booking early allows you to lock in our lowest rates before prices increase.✨\n\nHi Maria 👋 I'm Neil, here's the package for your review, just let me know po which package you prefer and we can make a quotation po for you 😊 Thank you!"],
+            ['role' => 'user', 'content' => 'Thanks! Can I get a quotation for Premium 10ml for 100pax? Our wedding is on March 20, 2027 in Tagaytay.'],
+            ['role' => 'model', 'content' => "Hello Maria, here’s our sample quotation. If you have any other request for change just let us know. \n\nQUOTATION\n\nPackage: Premium 10ml for 100pax\nSubtotal: 11,000\n\nTranspo Fee: 1,500 (can be waived for 200+ pax packages)\n\nDISCOUNT:\n-500pesos off for 3months early booking\n\nDownpayment 50% of\nTotal 12,000 = 6,000"],
+            ['role' => 'user', 'content' => 'Nice! What scents are included and how many scents can we choose for 100pax?'],
+            ['role' => 'model', 'content' => "Hi Maria! ✨ For the **Premium 10ml (100 pax)** package, you can choose **up to four (4) inspired luxury scents** (25% oil-based) and enjoy **2–4 hours** of thematic bar set-up! 🌿\n\n💐 **5ML–30ML PERFUME SCENTS**\n\n🕺 **FOR MEN:**\n1. Lacoste Red\n2. Bvlgari Extreme\n3. 1 Million Paco Rabanne\n4. Acqua Di Gio\n5. Versace Eros\n\n💃 **FOR WOMEN:**\n1. Lanvin Eclat D'Arpege\n2. Bvlgari Amethyste\n3. Jo Malone Peony & Blush\n4. Chanel No. 5\n5. Ariana Grande Cloud\n\nWhich 4 scents are catching your eye, Maria? 🤍"],
+            ['role' => 'user', 'content' => 'Love Lanvin Eclat, Jo Malone Peony & Blush, Lacoste Red, and Acqua Di Gio! Also do you have Home Spray option if we decide to switch?'],
+            ['role' => 'model', 'content' => "Great picks, Maria! ✨ Those four scents are among our top wedding favorites! 🤍\n\nYes, we also have our **50ml Home Spray Bar — Deluxe (100 pax)** at **₱14,500.00** (includes 6 Home Spray scents: Sakura Blossom, Vanilla, Powder Fresh, Fresh Bamboo, Cucumber Melon, and Lavender, plus Free Organza Pouches; or +₱20/pax for the Chanel Glass Bottle upgrade).\n\nJust let me know if you'd like to stick with **Premium 10ml** or switch to **Home Spray Deluxe** whenever you're ready to lock in March 20, 2027! 😊"],
+        ];
 
-        Message::create([
-            'conversation_id' => $conv1->id,
-            'role' => 'model',
-            'content' => "Hello Maria! ✨ Welcome to **áscents FRAGRANCE** 🤍\n\nFor **100 pax**, here are our official packages:\n\n✨ **PERFUME BAR (100 Pax - Spray Glass Bottles, 25% Oil-Based):**\n• **Classic (5ml):** ₱10,500.00\n• **Premium (10ml):** ₱11,000.00\n• **Grand (30ml):** ₱16,300.00 *(with Free Organza Pouch)*\n\n🌿 **HOME SPRAY BAR (100 Pax - 50ml):**\n• **Deluxe (50ml):** ₱14,500.00 *(with Free Organza Pouch; +₱20/pax to upgrade to Chanel Glass Bottle)*\n\n🎉 **Promo:** Get **₱500 OFF** when you book 3 months+ in advance!\n\nMay I know your target event date and venue location so we can check our availability for you, Maria? 🤍",
-        ]);
+        foreach ($conv1Messages as $offset => $msgData) {
+            $msg = Message::create([
+                'conversation_id' => $conv1->id,
+                'role' => $msgData['role'],
+                'content' => $msgData['content'],
+            ]);
+            $msg->timestamps = false;
+            $timestamp = now()->subMinutes((count($conv1Messages) - $offset) * 4);
+            $msg->forceFill(['created_at' => $timestamp, 'updated_at' => $timestamp])->saveQuietly();
+        }
 
         $conv2 = Conversation::updateOrCreate(
             ['sender_psid' => 'IG_90284716253849'],
             [
+                'client_name' => 'Camille Reyes',
+                'client_username' => 'camille.reyes',
                 'platform' => 'instagram',
                 'is_paused_for_human' => true,
             ]
         );
 
         $conv2->messages()->delete();
-        Message::create([
-            'conversation_id' => $conv2->id,
-            'role' => 'user',
-            'content' => 'We want to lock in December 18 for the 150 pax Grand 30ml Perfume Bar! How do we pay the 50% downpayment?',
-        ]);
+        $conv2Messages = [
+            ['role' => 'user', 'content' => 'Hi! Available po ba kayo on December 18 for 150 pax?'],
+            ['role' => 'model', 'content' => "Hi Camille! ✨ Yes, we have packages ideal for **150 pax**! For 150 guests, our **Grand 30ml Perfume Bar** is ₱24,300.00 (includes up to 4 hours setup, **6 scents of choice**, **Free Organza Pouches**, and **2 extra souvenirs** for the celebrant/s). 🤍\n\nMay I know your venue location so we can prepare a sample quotation for you?"],
+            ['role' => 'user', 'content' => 'Sa Shangri-La BGC po! We want to lock in December 18 for the 150 pax Grand 30ml Perfume Bar! How do we pay the 50% downpayment?'],
+            ['role' => 'model', 'content' => "Hello Camille! ✨ We would be honored to be part of your December 18 celebration at Shangri-La BGC with our **Grand Perfume Bar (30ml for 150 pax at ₱24,300.00)**! 🤍\n\nTo secure your date, we require a **50% downpayment**. Could you please share your **Full Name** to complete our reservation form?\n\nI've flagged your conversation for our Booking Coordinator to verify date availability and send your official invoice & 50% downpayment details shortly! 🤍 [HUMAN_HANDOVER_REQUIRED]"],
+        ];
 
-        Message::create([
-            'conversation_id' => $conv2->id,
-            'role' => 'model',
-            'content' => "Hello Camille! ✨ We would be honored to be part of your December 18 celebration with our **Grand Perfume Bar (30ml for 150 pax at ₱24,300.00)**—which includes **6 scents of choice**, **Free Organza Pouches**, and **2 extra souvenirs for the celebrant/s**! 🤍\n\nTo secure your date, we require a **50% downpayment** (plus **₱500 OFF** if your event is 3+ months away!). Could you please share your **Full Name** and **Venue Location**?\n\nI've flagged your conversation for our Booking Coordinator to verify date availability and send your official invoice & 50% downpayment details shortly! 🤍 [HUMAN_HANDOVER_REQUIRED]",
-        ]);
+        foreach ($conv2Messages as $offset => $msgData) {
+            $msg = Message::create([
+                'conversation_id' => $conv2->id,
+                'role' => $msgData['role'],
+                'content' => $msgData['content'],
+            ]);
+            $msg->timestamps = false;
+            $timestamp = now()->subHours(2)->addMinutes($offset * 5);
+            $msg->forceFill(['created_at' => $timestamp, 'updated_at' => $timestamp])->saveQuietly();
+        }
 
         $this->call(ReplyTemplateSeeder::class);
     }

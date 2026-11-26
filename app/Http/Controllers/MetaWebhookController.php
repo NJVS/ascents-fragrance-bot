@@ -89,8 +89,20 @@ class MetaWebhookController extends Controller
 
             $conversation->touch();
 
-            // Resolve customer first_name from Meta Graph API (cached for 24 hours)
-            $customerName = $this->resolveCustomerFirstName($senderPsid);
+            // Resolve customer profile (first_name, full name, username) from Meta Graph API (cached 24h)
+            $profile = $this->resolveCustomerProfile($senderPsid, $platform);
+            $customerName = $profile['first_name'];
+
+            $profileUpdates = [];
+            if ($profile['full_name'] !== '' && $conversation->client_name !== $profile['full_name']) {
+                $profileUpdates['client_name'] = $profile['full_name'];
+            }
+            if ($profile['username'] !== '' && $conversation->client_username !== $profile['username']) {
+                $profileUpdates['client_username'] = $profile['username'];
+            }
+            if (! empty($profileUpdates)) {
+                $conversation->update($profileUpdates);
+            }
 
             // Fetch the last 10 messages in chronological order for multi-turn Gemini context
             $contents = $conversation->messages()
@@ -309,41 +321,74 @@ class MetaWebhookController extends Controller
     }
 
     /**
-     * Query Meta Graph API for the sender's first_name and cache the PSID -> name lookup for 24 hours.
+     * Query Meta Graph API for the sender's profile and cache the PSID -> profile lookup for 24 hours.
+     *
+     * @return array{first_name: string, full_name: string, username: string}
      */
-    protected function resolveCustomerFirstName(string $senderPsid): string
+    protected function resolveCustomerProfile(string $senderPsid, string $platform = 'messenger'): array
     {
-        $cacheKey = "meta_psid_first_name:{$senderPsid}";
+        $profileCacheKey = "meta_psid_profile:{$senderPsid}";
+        $firstNameCacheKey = "meta_psid_first_name:{$senderPsid}";
 
-        $cachedName = Cache::get($cacheKey);
-        if (is_string($cachedName) && $cachedName !== '') {
-            return $cachedName;
+        $cachedProfile = Cache::get($profileCacheKey);
+        if (is_array($cachedProfile) && ! empty($cachedProfile['first_name'])) {
+            return $cachedProfile;
         }
+
+        $cachedFirstName = Cache::get($firstNameCacheKey);
+        $fallback = [
+            'first_name' => (is_string($cachedFirstName) && $cachedFirstName !== '') ? $cachedFirstName : 'there',
+            'full_name' => '',
+            'username' => '',
+        ];
 
         $pageAccessToken = config('services.meta.page_access_token');
         $graphVersion = config('services.meta.graph_version', 'v21.0');
 
         if (empty($pageAccessToken) || $pageAccessToken === 'your_meta_page_access_token_here') {
-            return 'there';
+            return $fallback;
         }
 
         try {
+            $fields = $platform === 'instagram'
+                ? 'name,username'
+                : 'first_name,last_name';
+
             $profileResponse = Http::timeout(8)->get(
                 "https://graph.facebook.com/{$graphVersion}/{$senderPsid}",
                 [
-                    'fields' => 'first_name,last_name',
+                    'fields' => $fields,
                     'access_token' => $pageAccessToken,
                 ]
             );
 
             if ($profileResponse->successful()) {
-                $firstName = trim((string) data_get($profileResponse->json(), 'first_name', ''));
+                $payload = $profileResponse->json();
+                $firstName = trim((string) data_get($payload, 'first_name', ''));
+                $lastName = trim((string) data_get($payload, 'last_name', ''));
+                $fullName = trim((string) data_get($payload, 'name', ''));
+                $username = ltrim(trim((string) data_get($payload, 'username', '')), '@');
+
+                if ($fullName === '' && ($firstName !== '' || $lastName !== '')) {
+                    $fullName = trim("{$firstName} {$lastName}");
+                }
+
+                if ($firstName === '' && $fullName !== '') {
+                    $firstName = strtok($fullName, ' ') ?: '';
+                }
+
+                $resolved = [
+                    'first_name' => $firstName !== '' ? $firstName : 'there',
+                    'full_name' => $fullName,
+                    'username' => $username,
+                ];
 
                 if ($firstName !== '') {
-                    Cache::put($cacheKey, $firstName, now()->addHours(24));
-
-                    return $firstName;
+                    Cache::put($firstNameCacheKey, $firstName, now()->addHours(24));
+                    Cache::put($profileCacheKey, $resolved, now()->addHours(24));
                 }
+
+                return $resolved;
             }
         } catch (Throwable $e) {
             Log::warning('Could not fetch sender profile from Meta Graph API.', [
@@ -352,6 +397,14 @@ class MetaWebhookController extends Controller
             ]);
         }
 
-        return 'there';
+        return $fallback;
+    }
+
+    /**
+     * Backwards-compatible helper returning only the customer's first_name.
+     */
+    protected function resolveCustomerFirstName(string $senderPsid): string
+    {
+        return $this->resolveCustomerProfile($senderPsid)['first_name'];
     }
 }

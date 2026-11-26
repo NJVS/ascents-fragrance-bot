@@ -11,6 +11,8 @@ use Throwable;
 
 class BotSettingsManager extends Component
 {
+    public string $mode = 'full';
+
     public bool $isEnabled = true;
 
     public string $systemPrompt = '';
@@ -21,6 +23,15 @@ class BotSettingsManager extends Component
 
     public string $sandboxPrompt = '';
 
+    /**
+     * Multi-turn simulated conversation history for the Test Prompt Sandbox.
+     *
+     * @var array<int, array{role: string, content: string, timestamp: string, has_images: bool, handover_triggered: bool}>
+     */
+    public array $sandboxMessages = [];
+
+    public bool $sandboxHumanTakeover = false;
+
     public ?string $sandboxResponse = null;
 
     public ?string $sandboxError = null;
@@ -29,10 +40,14 @@ class BotSettingsManager extends Component
 
     public bool $sandboxImagesTriggered = false;
 
+    public bool $showToggleConfirmModal = false;
+
     public ?string $statusMessage = null;
 
-    public function mount(): void
+    public function mount(string $mode = 'full'): void
     {
+        $this->mode = in_array($mode, ['full', 'kill-switch', 'prompt', 'sandbox'], true) ? $mode : 'full';
+
         $settings = BotSetting::current();
 
         $this->isEnabled = (bool) $settings->is_enabled;
@@ -45,7 +60,30 @@ class BotSettingsManager extends Component
     {
         $settings = BotSetting::current()->fresh();
         $this->systemPrompt = (string) $settings->system_prompt;
+        $this->modelName = (string) ($settings->model_name ?: 'gemini-3.5-flash-lite');
         $this->statusMessage = 'System prompt updated with extracted Tone & FAQ Ruleset!';
+    }
+
+    #[On('bot-status-updated')]
+    public function refreshBotStatus(): void
+    {
+        $this->isEnabled = (bool) BotSetting::current()->fresh()->is_enabled;
+    }
+
+    public function requestToggleConfirmation(): void
+    {
+        $this->showToggleConfirmModal = true;
+    }
+
+    public function cancelToggleConfirmation(): void
+    {
+        $this->showToggleConfirmModal = false;
+    }
+
+    public function confirmToggleBotStatus(): void
+    {
+        $this->toggleBotStatus();
+        $this->showToggleConfirmModal = false;
     }
 
     public function toggleBotStatus(): void
@@ -56,6 +94,8 @@ class BotSettingsManager extends Component
         $settings->update([
             'is_enabled' => $this->isEnabled,
         ]);
+
+        $this->dispatch('bot-status-updated');
 
         $this->statusMessage = $this->isEnabled
             ? 'Global AI Auto-Responder is now ACTIVE.'
@@ -68,6 +108,8 @@ class BotSettingsManager extends Component
         $settings->update([
             'is_enabled' => $value,
         ]);
+
+        $this->dispatch('bot-status-updated');
 
         $this->statusMessage = $value
             ? 'Global AI Auto-Responder is now ACTIVE.'
@@ -89,6 +131,7 @@ class BotSettingsManager extends Component
             'model_name' => $validated['modelName'],
         ]);
 
+        $this->dispatch('system-prompt-updated');
         $this->statusMessage = 'System prompt & model settings saved successfully.';
     }
 
@@ -99,10 +142,36 @@ class BotSettingsManager extends Component
             'systemPrompt' => ['required', 'string', 'min:10'],
         ]);
 
+        $userMessage = trim($this->sandboxPrompt);
+
         $this->sandboxResponse = null;
         $this->sandboxError = null;
         $this->sandboxHandoverTriggered = false;
         $this->sandboxImagesTriggered = false;
+
+        // Append the simulated customer's message to the test thread
+        $this->sandboxMessages[] = [
+            'role' => 'user',
+            'content' => $userMessage,
+            'timestamp' => now()->format('h:i A'),
+            'has_images' => false,
+            'handover_triggered' => false,
+        ];
+
+        $this->sandboxPrompt = '';
+
+        // Simulate real webhook suppression when Global Kill-Switch or Human Takeover is active
+        if (! $this->isEnabled) {
+            $this->sandboxError = 'Global AI Auto-Responder kill-switch is ON — customer message logged, AI did not auto-reply.';
+
+            return;
+        }
+
+        if ($this->sandboxHumanTakeover) {
+            $this->sandboxError = 'Human Takeover is active on this test thread — AI did not auto-reply. Click "Resume AI" or Reset Chat to continue testing.';
+
+            return;
+        }
 
         $apiKey = config('services.gemini.api_key');
         $model = $this->modelName ?: config('services.gemini.model', 'gemini-3.5-flash-lite');
@@ -118,6 +187,18 @@ class BotSettingsManager extends Component
             $promptWithDate = "Today's Date: ".now()->format('F j, Y')."\n\n".$this->systemPrompt;
             $fullSystemInstruction = ReplyTemplate::appendActiveTemplatesToPrompt($promptWithDate, $customerName);
 
+            // Mirror MetaWebhookController by sending up to the last 10 messages in chronological order
+            $contents = collect($this->sandboxMessages)
+                ->take(-10)
+                ->values()
+                ->map(fn (array $msg) => [
+                    'role' => $msg['role'],
+                    'parts' => [
+                        ['text' => $msg['content']],
+                    ],
+                ])
+                ->all();
+
             $response = Http::timeout(25)->post(
                 "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$apiKey}",
                 [
@@ -126,14 +207,7 @@ class BotSettingsManager extends Component
                             ['text' => $fullSystemInstruction],
                         ],
                     ],
-                    'contents' => [
-                        [
-                            'role' => 'user',
-                            'parts' => [
-                                ['text' => $this->sandboxPrompt],
-                            ],
-                        ],
-                    ],
+                    'contents' => $contents,
                 ]
             );
 
@@ -154,12 +228,45 @@ class BotSettingsManager extends Component
 
             $reply = ReplyTemplate::replaceNamePlaceholders($reply, $customerName);
 
-            $this->sandboxHandoverTriggered = str_contains($reply, '[HUMAN_HANDOVER_REQUIRED]');
-            $this->sandboxImagesTriggered = str_contains($reply, '[SEND_PACKAGE_IMAGES]');
+            $handoverTriggered = str_contains($reply, '[HUMAN_HANDOVER_REQUIRED]');
+            $imagesTriggered = str_contains($reply, '[SEND_PACKAGE_IMAGES]');
+
+            if ($handoverTriggered) {
+                $this->sandboxHumanTakeover = true;
+            }
+
+            $this->sandboxHandoverTriggered = $handoverTriggered;
+            $this->sandboxImagesTriggered = $imagesTriggered;
             $this->sandboxResponse = $reply;
+
+            $this->sandboxMessages[] = [
+                'role' => 'model',
+                'content' => $reply,
+                'timestamp' => now()->format('h:i A'),
+                'has_images' => $imagesTriggered,
+                'handover_triggered' => $handoverTriggered,
+            ];
         } catch (Throwable $e) {
             $this->sandboxError = 'Request failed: '.$e->getMessage();
         }
+    }
+
+    public function toggleSandboxHumanTakeover(): void
+    {
+        $this->sandboxHumanTakeover = ! $this->sandboxHumanTakeover;
+        $this->sandboxError = null;
+    }
+
+    public function resetSandbox(): void
+    {
+        $this->sandboxMessages = [];
+        $this->sandboxHumanTakeover = false;
+        $this->sandboxPrompt = '';
+        $this->sandboxResponse = null;
+        $this->sandboxError = null;
+        $this->sandboxHandoverTriggered = false;
+        $this->sandboxImagesTriggered = false;
+        $this->resetValidation(['sandboxPrompt']);
     }
 
     public function fillSampleQuestion(string $question): void

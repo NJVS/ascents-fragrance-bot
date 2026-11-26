@@ -1,30 +1,37 @@
-<div wire:poll.10s class="bg-white rounded-2xl border border-stone-200/80 shadow-sm overflow-hidden flex flex-col h-full">
-    <!-- Header & Filters -->
+<section wire:poll.10s aria-labelledby="threads-heading" class="bg-white rounded-2xl border border-stone-200/80 shadow-sm overflow-hidden flex flex-col">
+    <!-- Header & Search Filters -->
     <div class="px-6 py-4 border-b border-stone-100 bg-stone-50/50 space-y-3">
         <div class="flex items-center justify-between">
             <div>
-                <h2 class="text-sm font-semibold text-stone-900 uppercase tracking-wider">
+                <h2 id="threads-heading" class="text-sm font-semibold text-stone-900 uppercase tracking-wider">
                     Active Customer Threads
                 </h2>
                 <p class="text-xs text-stone-500 mt-0.5">
-                    Monitor Messenger &amp; Instagram DM threads. Pause AI per customer for manual takeover in Meta Business Suite.
+                    Click any customer message to open the thread and details modal. Toggle Human Takeover to reply manually per client.
                 </p>
             </div>
-            <span class="inline-flex items-center gap-1.5 rounded-full bg-stone-100 px-2.5 py-1 text-xs font-medium text-stone-700">
+            <span class="inline-flex items-center gap-1.5 rounded-full bg-stone-100 px-2.5 py-1 text-xs font-medium text-stone-700 shrink-0">
                 {{ $conversations->count() }} {{ Str::plural('Thread', $conversations->count()) }}
             </span>
         </div>
 
-        <div class="flex flex-col sm:flex-row gap-2">
+        <search class="flex flex-col sm:flex-row gap-2">
+            <label for="client-search" class="visually-hidden">Search conversations by client name or username</label>
             <input
-                type="text"
+                id="client-search"
+                type="search"
                 wire:model.live.debounce.250ms="search"
-                placeholder="Search by Sender PSID..."
-                class="flex-1 rounded-xl border border-stone-300 bg-white px-3.5 py-1.5 text-xs text-stone-800 placeholder-stone-400 focus:border-amber-600 focus:outline-none focus:ring-1 focus:ring-amber-600"
+                enterkeyhint="search"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+                placeholder="Search by client name or username..."
+                class="flex-1 rounded-xl border border-stone-300 bg-white px-3.5 py-1.5 text-base sm:text-xs text-stone-800 placeholder-stone-400 focus:border-amber-600 focus:outline-none focus:ring-1 focus:ring-amber-600"
             />
-            <div class="inline-flex rounded-xl bg-stone-100 p-1 text-xs">
+            <div role="group" aria-label="Filter thread status" class="inline-flex rounded-xl bg-stone-100 p-1 text-xs">
                 <button
                     type="button"
+                    aria-pressed="{{ $filterStatus === 'all' ? 'true' : 'false' }}"
                     wire:click="$set('filterStatus', 'all')"
                     class="px-2.5 py-1 rounded-lg font-medium transition cursor-pointer {{ $filterStatus === 'all' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600 hover:text-stone-900' }}"
                 >
@@ -32,6 +39,7 @@
                 </button>
                 <button
                     type="button"
+                    aria-pressed="{{ $filterStatus === 'active' ? 'true' : 'false' }}"
                     wire:click="$set('filterStatus', 'active')"
                     class="px-2.5 py-1 rounded-lg font-medium transition cursor-pointer {{ $filterStatus === 'active' ? 'bg-white text-emerald-700 shadow-xs' : 'text-stone-600 hover:text-stone-900' }}"
                 >
@@ -39,143 +47,434 @@
                 </button>
                 <button
                     type="button"
+                    aria-pressed="{{ $filterStatus === 'paused' ? 'true' : 'false' }}"
                     wire:click="$set('filterStatus', 'paused')"
                     class="px-2.5 py-1 rounded-lg font-medium transition cursor-pointer {{ $filterStatus === 'paused' ? 'bg-white text-amber-700 shadow-xs' : 'text-stone-600 hover:text-stone-900' }}"
                 >
                     Human Takeover
                 </button>
             </div>
-        </div>
+        </search>
     </div>
 
     <!-- Thread List -->
-    <div class="divide-y divide-stone-100 max-h-[420px] overflow-y-auto">
+    <div class="divide-y divide-stone-100 max-h-[540px] overflow-y-auto custom-scroller">
         @forelse($conversations as $conversation)
             @php
-                $isSelected = $selectedConversation && $selectedConversation->id === $conversation->id;
+                $isSelected = $showThreadModal && $selectedConversation && $selectedConversation->id === $conversation->id;
                 $lastMessage = $conversation->latestMessage;
+                $displayName = $conversation->display_name;
+                $initials = collect(explode(' ', trim(ltrim($displayName, '@'))))
+                    ->filter()
+                    ->map(fn ($part) => mb_strtoupper(mb_substr($part, 0, 1)))
+                    ->take(2)
+                    ->implode('');
             @endphp
             <div
                 wire:key="conv-{{ $conversation->id }}"
                 class="p-4 transition hover:bg-stone-50/80 {{ $isSelected ? 'bg-amber-50/40 border-l-4 border-l-amber-600' : '' }}"
             >
-                <div class="flex items-start justify-between gap-3">
-                    <!-- Clickable Thread Info -->
+                <div class="flex items-start justify-between gap-4">
+                    <!-- Clickable Client & Message Area (Opens Modal) -->
                     <button
                         type="button"
                         wire:click="selectConversation({{ $conversation->id }})"
-                        class="flex-1 text-left focus:outline-none cursor-pointer"
+                        class="flex-1 text-left flex items-start gap-3.5 cursor-pointer group"
                     >
-                        <div class="flex flex-wrap items-center gap-2">
-                            <span class="font-mono text-xs font-semibold text-stone-900">
-                                PSID: {{ $conversation->sender_psid }}
-                            </span>
-
-                            @if($conversation->platform === 'instagram')
-                                <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-wide bg-pink-50 text-pink-700 ring-1 ring-pink-600/20">
-                                    Instagram DM
-                                </span>
-                            @else
-                                <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-wide bg-blue-50 text-blue-700 ring-1 ring-blue-600/20">
-                                    Messenger
-                                </span>
-                            @endif
-
-                            @if($conversation->is_paused_for_human)
-                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-100 text-amber-900">
-                                    <span class="w-1.5 h-1.5 rounded-full bg-amber-600"></span>
-                                    Human Takeover
-                                </span>
-                            @else
-                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium bg-emerald-50 text-emerald-700">
-                                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                                    AI Responding
-                                </span>
-                            @endif
+                        <div class="w-9 h-9 rounded-full bg-stone-900 text-amber-400 flex items-center justify-center font-semibold text-xs shrink-0 mt-0.5 ring-1 ring-stone-200" aria-hidden="true">
+                            {{ $initials ?: 'C' }}
                         </div>
 
-                        <p class="mt-1.5 text-xs text-stone-600 line-clamp-2">
-                            @if($lastMessage)
-                                <span class="font-semibold text-stone-800">{{ $lastMessage->role === 'model' ? 'AI:' : 'Client:' }}</span>
-                                {{ $lastMessage->content }}
-                            @else
-                                <span class="italic text-stone-400">No messages recorded yet.</span>
-                            @endif
-                        </p>
+                        <div class="min-w-0 flex-1">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <span class="text-sm font-semibold text-stone-900 group-hover:text-amber-800 transition">
+                                    {{ $displayName }}
+                                </span>
 
-                        <div class="mt-2 flex items-center gap-3 text-[11px] text-stone-400">
-                            <span>Updated {{ $conversation->updated_at?->diffForHumans() }}</span>
-                            <span>&bull;</span>
-                            <span>{{ $conversation->messages_count }} {{ Str::plural('message', $conversation->messages_count) }}</span>
+                                @if($conversation->client_username)
+                                    <span class="font-mono text-[11px] text-stone-500">
+                                        {{ '@' . ltrim($conversation->client_username, '@') }}
+                                    </span>
+                                @endif
+
+                                @if($conversation->platform === 'instagram')
+                                    <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-wide bg-pink-50 text-pink-700 ring-1 ring-pink-600/20">
+                                        Instagram DM
+                                    </span>
+                                @else
+                                    <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-wide bg-blue-50 text-blue-700 ring-1 ring-blue-600/20">
+                                        Messenger
+                                    </span>
+                                @endif
+
+                                @if($conversation->is_paused_for_human)
+                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-100 text-amber-900">
+                                        <span aria-hidden="true" class="w-1.5 h-1.5 rounded-full bg-amber-600"></span>
+                                        Human Takeover
+                                    </span>
+                                @else
+                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium bg-emerald-50 text-emerald-700">
+                                        <span aria-hidden="true" class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                                        AI Responding
+                                    </span>
+                                @endif
+                            </div>
+
+                            <p class="mt-1.5 text-xs text-stone-600 line-clamp-2">
+                                @if($lastMessage)
+                                    <span class="font-semibold text-stone-800">{{ $lastMessage->role === 'model' ? 'AI:' : $displayName.':' }}</span>
+                                    {{ $lastMessage->content }}
+                                @else
+                                    <span class="italic text-stone-400">No messages recorded yet.</span>
+                                @endif
+                            </p>
+
+                            <div class="mt-2 flex items-center gap-3 text-[11px] text-stone-400">
+                                <span>Updated {{ $conversation->updated_at?->diffForHumans() }}</span>
+                                <span aria-hidden="true">&bull;</span>
+                                <span>{{ $conversation->messages_count }} {{ Str::plural('message', $conversation->messages_count) }}</span>
+                                <span aria-hidden="true">&bull;</span>
+                                <span class="text-amber-700 font-medium group-hover:underline">View thread &amp; details</span>
+                            </div>
                         </div>
                     </button>
 
-                    <!-- Per-Customer Pause AI / Human Takeover Switch -->
-                    <div class="flex flex-col items-end gap-1 shrink-0">
-                        <label class="text-[10px] font-semibold uppercase tracking-wider {{ $conversation->is_paused_for_human ? 'text-amber-700' : 'text-stone-400' }}">
-                            Pause AI / Human Takeover
-                        </label>
-                        <button
-                            type="button"
-                            wire:click="toggleHumanTakeover({{ $conversation->id }})"
-                            role="switch"
-                            aria-checked="{{ $conversation->is_paused_for_human ? 'true' : 'false' }}"
-                            class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-amber-600 focus:ring-offset-1 {{ $conversation->is_paused_for_human ? 'bg-amber-600' : 'bg-stone-200' }}"
+                    <!-- Per-Customer Native HTML Switch Control -->
+                    <div class="flex flex-col items-end gap-1.5 shrink-0">
+                        <label
+                            for="takeover-{{ $conversation->id }}"
+                            class="text-[10px] font-semibold uppercase tracking-wider cursor-pointer {{ $conversation->is_paused_for_human ? 'text-amber-700' : 'text-stone-500' }}"
                         >
-                            <span class="sr-only">Pause AI / Human Takeover</span>
-                            <span
-                                aria-hidden="true"
-                                class="pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out {{ $conversation->is_paused_for_human ? 'translate-x-5' : 'translate-x-0' }}"
-                            ></span>
-                        </button>
+                            Human Takeover
+                        </label>
+                        <input
+                            wire:key="takeover-switch-{{ $conversation->id }}-{{ $conversation->is_paused_for_human ? 'on' : 'off' }}"
+                            id="takeover-{{ $conversation->id }}"
+                            type="checkbox"
+                            switch
+                            @checked($conversation->is_paused_for_human)
+                            @click.prevent="$wire.requestTakeoverConfirmation({{ $conversation->id }})"
+                            class="w-11 h-6"
+                        />
                     </div>
                 </div>
             </div>
         @empty
-            <div class="p-8 text-center">
-                <p class="text-sm font-medium text-stone-700">No customer conversations found</p>
+            <div class="p-10 text-center">
+                <p class="text-sm font-medium text-stone-700">No matching conversations found</p>
                 <p class="text-xs text-stone-500 mt-1">
-                    Incoming Meta webhook messages at <code class="font-mono text-stone-700">POST /api/webhook/meta</code> will appear here automatically.
+                    Try clearing your search filter, or wait for incoming Meta webhook messages at <code class="font-mono text-stone-700">POST /api/webhook/meta</code>.
                 </p>
             </div>
         @endforelse
     </div>
 
-    <!-- Selected Conversation Transcript Drawer -->
-    @if($selectedConversation)
-        <div class="border-t border-stone-200 bg-stone-50/70 p-5 flex-1 flex flex-col justify-between">
-            <div>
-                <div class="flex items-center justify-between mb-3">
-                    <div>
-                        <h4 class="text-xs font-semibold uppercase tracking-wider text-stone-700">
-                            Thread History &mdash; <span class="font-mono text-stone-900">{{ $selectedConversation->sender_psid }}</span>
-                        </h4>
-                        <p class="text-[11px] text-stone-500">
-                            Showing context history sent to Gemini (`last 10 messages`).
-                        </p>
+    <!-- Native <dialog> Modal with Thread & Details Tabs -->
+    <dialog
+        wire:ignore.self
+        id="conversation-thread-dialog"
+        aria-labelledby="thread-modal-title"
+        closedby="any"
+        x-data
+        x-effect="$wire.showThreadModal ? ($el.open || $el.showModal()) : ($el.open && $el.close())"
+        @close="if ($wire.showThreadModal) $wire.closeThreadModal()"
+        class="modern-dialog w-full max-w-2xl p-4"
+    >
+        @if($selectedConversation)
+            @php
+                $modalDisplayName = $selectedConversation->display_name;
+                $modalInitials = collect(explode(' ', trim(ltrim($modalDisplayName, '@'))))
+                    ->filter()
+                    ->map(fn ($part) => mb_strtoupper(mb_substr($part, 0, 1)))
+                    ->take(2)
+                    ->implode('');
+            @endphp
+            <div class="bg-white rounded-2xl border border-stone-200 shadow-2xl w-full overflow-hidden flex flex-col max-h-[85dvh]">
+                <!-- Modal Header -->
+                <div class="px-6 py-4 border-b border-stone-200 bg-stone-50 flex items-center justify-between gap-4 shrink-0">
+                    <div class="flex items-center gap-3.5 min-w-0">
+                        <div class="w-10 h-10 rounded-full bg-stone-900 text-amber-400 flex items-center justify-center font-semibold text-xs shrink-0" aria-hidden="true">
+                            {{ $modalInitials ?: 'C' }}
+                        </div>
+                        <div class="min-w-0">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <h1 id="thread-modal-title" class="text-sm font-bold text-stone-900 truncate">
+                                    {{ $modalDisplayName }}
+                                </h1>
+                                @if($selectedConversation->client_username)
+                                    <span class="font-mono text-xs text-stone-500">
+                                        {{ '@' . ltrim($selectedConversation->client_username, '@') }}
+                                    </span>
+                                @endif
+                                @if($selectedConversation->platform === 'instagram')
+                                    <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase bg-pink-50 text-pink-700 ring-1 ring-pink-600/20">
+                                        Instagram DM
+                                    </span>
+                                @else
+                                    <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase bg-blue-50 text-blue-700 ring-1 ring-blue-600/20">
+                                        Messenger
+                                    </span>
+                                @endif
+                            </div>
+                            <p class="text-[11px] text-stone-500 mt-0.5">
+                                {{ $selectedConversation->is_paused_for_human ? 'Human Takeover Active' : 'AI Auto-Responder Active' }}
+                            </p>
+                        </div>
                     </div>
-                    @if($selectedConversation->is_paused_for_human)
-                        <span class="text-[11px] font-semibold text-amber-800 bg-amber-100 border border-amber-200 px-2.5 py-1 rounded-lg">
-                            AI Paused &mdash; Human Agent Active
-                        </span>
-                    @endif
+
+                    <button
+                        type="button"
+                        autofocus
+                        command="close"
+                        commandfor="conversation-thread-dialog"
+                        wire:click="closeThreadModal"
+                        aria-label="Close conversation modal"
+                        class="text-stone-500 hover:text-stone-800 text-lg leading-none px-1.5 py-1 cursor-pointer shrink-0"
+                    >
+                        &times;
+                    </button>
                 </div>
 
-                <div class="space-y-2.5 max-h-72 overflow-y-auto pr-1">
-                    @foreach($selectedConversation->messages as $msg)
-                        <div class="flex {{ $msg->role === 'model' ? 'justify-end' : 'justify-start' }}">
-                            <div class="max-w-[85%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed shadow-2xs {{ $msg->role === 'model' ? 'bg-stone-900 text-stone-100 rounded-br-xs' : 'bg-white border border-stone-200 text-stone-800 rounded-bl-xs' }}">
-                                <div class="flex items-center justify-between gap-4 mb-1 text-[10px] {{ $msg->role === 'model' ? 'text-amber-400' : 'text-stone-400' }}">
-                                    <span class="font-semibold uppercase">{{ $msg->role === 'model' ? 'áscents AI (' . $msg->role . ')' : 'Customer (' . $msg->role . ')' }}</span>
-                                    <span>{{ $msg->created_at?->format('M d, h:i A') }}</span>
+                <!-- Modal Tabs: Thread & Details -->
+                <div
+                    focusgroup="tablist nomemory"
+                    role="tablist"
+                    aria-label="Conversation views"
+                    style="--tab-accent: #d97706;"
+                    class="px-6 pt-3 border-b border-stone-200 flex items-center gap-6 text-xs font-semibold bg-white shrink-0"
+                >
+                    <button
+                        type="button"
+                        role="tab"
+                        id="modal-tab-thread"
+                        aria-selected="{{ $modalTab === 'thread' ? 'true' : 'false' }}"
+                        @if($modalTab === 'thread') focusgroupstart @endif
+                        wire:click="setModalTab('thread')"
+                        class="flex-none pb-3 transition cursor-pointer inline-flex items-center gap-2 {{ $modalTab === 'thread' ? 'text-amber-700' : 'text-stone-500 hover:text-stone-800' }}"
+                    >
+                        <span>Thread</span>
+                        <span class="px-2 py-0.5 rounded-full text-[10px] {{ $modalTab === 'thread' ? 'bg-amber-50 text-amber-800' : 'bg-stone-100 text-stone-600' }}">
+                            {{ $selectedConversation->messages_count }}
+                        </span>
+                    </button>
+
+                    <button
+                        type="button"
+                        role="tab"
+                        id="modal-tab-details"
+                        aria-selected="{{ $modalTab === 'details' ? 'true' : 'false' }}"
+                        @if($modalTab === 'details') focusgroupstart @endif
+                        wire:click="setModalTab('details')"
+                        class="flex-none pb-3 transition cursor-pointer inline-flex items-center gap-2 {{ $modalTab === 'details' ? 'text-amber-700' : 'text-stone-500 hover:text-stone-800' }}"
+                    >
+                        <span>Details</span>
+                    </button>
+                </div>
+
+                <!-- Tab 1: Thread Messages -->
+                <div
+                    role="tabpanel"
+                    aria-labelledby="modal-tab-thread"
+                    @if($modalTab !== 'thread') hidden="until-found" @else tabindex="0" @endif
+                    class="flex-1 overflow-y-auto custom-scroller bg-stone-50/70 focus:outline-none"
+                >
+                    <div class="p-6 space-y-3">
+                        @forelse($selectedConversation->messages as $msg)
+                            <div class="flex {{ $msg->role === 'model' ? 'justify-end' : 'justify-start' }}">
+                                <div class="max-w-[85%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed shadow-2xs {{ $msg->role === 'model' ? 'bg-stone-900 text-stone-100 rounded-br-xs' : 'bg-white border border-stone-200 text-stone-800 rounded-bl-xs' }}">
+                                    <div class="flex items-center justify-between gap-4 mb-1 text-[10px] {{ $msg->role === 'model' ? 'text-amber-400' : 'text-stone-400' }}">
+                                        <span class="font-semibold uppercase">
+                                            {{ $msg->role === 'model' ? 'áscents AI' : $modalDisplayName }}
+                                        </span>
+                                        <span>{{ $msg->created_at?->format('M d, h:i A') }}</span>
+                                    </div>
+                                    <div class="whitespace-pre-line">{{ $msg->content }}</div>
                                 </div>
-                                <div class="whitespace-pre-line">{{ $msg->content }}</div>
                             </div>
+                        @empty
+                            <p class="text-xs text-stone-500 text-center py-8">No messages recorded in this conversation yet.</p>
+                        @endforelse
+                    </div>
+                </div>
+
+                <!-- Tab 2: Client & Conversation Details -->
+                <div
+                    role="tabpanel"
+                    aria-labelledby="modal-tab-details"
+                    @if($modalTab !== 'details') hidden="until-found" @else tabindex="0" @endif
+                    class="flex-1 overflow-y-auto custom-scroller bg-white focus:outline-none"
+                >
+                    <div class="p-6 space-y-5">
+                        @if($profileSyncNotice)
+                            <div role="status" class="rounded-xl bg-amber-50 border border-amber-200 px-4 py-2.5 text-xs font-medium text-amber-900">
+                                {{ $profileSyncNotice }}
+                            </div>
+                        @endif
+
+                        <dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                            <div class="rounded-xl border border-stone-200 bg-stone-50/60 p-3.5">
+                                <dt class="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Client Name</dt>
+                                <dd class="mt-1 font-semibold text-stone-900 text-sm">{{ $modalDisplayName }}</dd>
+                            </div>
+
+                            <div class="rounded-xl border border-stone-200 bg-stone-50/60 p-3.5">
+                                <dt class="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Username</dt>
+                                <dd class="mt-1 font-mono text-stone-800">
+                                    {{ $selectedConversation->client_username ? '@' . ltrim($selectedConversation->client_username, '@') : 'Not available' }}
+                                </dd>
+                            </div>
+
+                            <div class="rounded-xl border border-stone-200 bg-stone-50/60 p-3.5">
+                                <dt class="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Platform</dt>
+                                <dd class="mt-1 font-medium text-stone-900">
+                                    {{ $selectedConversation->platform === 'instagram' ? 'Instagram Direct Messages' : 'Facebook Messenger' }}
+                                </dd>
+                            </div>
+
+                            <div class="rounded-xl border border-stone-200 bg-stone-50/60 p-3.5">
+                                <dt class="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Meta Sender PSID</dt>
+                                <dd class="mt-1 font-mono text-stone-700 break-all">{{ $selectedConversation->sender_psid }}</dd>
+                            </div>
+
+                            <div class="rounded-xl border border-stone-200 bg-stone-50/60 p-3.5">
+                                <dt class="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Messages Logged</dt>
+                                <dd class="mt-1 font-semibold text-stone-900">
+                                    {{ $selectedConversation->messages_count }} {{ Str::plural('message', $selectedConversation->messages_count) }}
+                                </dd>
+                            </div>
+
+                            <div class="rounded-xl border border-stone-200 bg-stone-50/60 p-3.5">
+                                <dt class="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Last Activity</dt>
+                                <dd class="mt-1 text-stone-800">
+                                    {{ $selectedConversation->updated_at?->format('M d, Y h:i A') }}
+                                </dd>
+                            </div>
+                        </dl>
+
+                        <div class="rounded-xl border border-stone-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-stone-50/40">
+                            <div>
+                                <p class="text-xs font-semibold text-stone-900">Human Takeover Mode</p>
+                                <p class="text-[11px] text-stone-500 mt-0.5">
+                                    Switch to manual replies for this client when coordinating directly in Meta Business Suite.
+                                </p>
+                            </div>
+                            <label for="modal-takeover-{{ $selectedConversation->id }}" class="inline-flex items-center gap-2.5 cursor-pointer shrink-0">
+                                <span class="text-xs font-medium {{ $selectedConversation->is_paused_for_human ? 'text-amber-700' : 'text-stone-600' }}">
+                                    {{ $selectedConversation->is_paused_for_human ? 'Human Takeover On' : 'AI Active' }}
+                                </span>
+                                <input
+                                    wire:key="modal-takeover-switch-{{ $selectedConversation->id }}-{{ $selectedConversation->is_paused_for_human ? 'on' : 'off' }}"
+                                    id="modal-takeover-{{ $selectedConversation->id }}"
+                                    type="checkbox"
+                                    switch
+                                    @checked($selectedConversation->is_paused_for_human)
+                                    @click.prevent="$wire.requestTakeoverConfirmation({{ $selectedConversation->id }})"
+                                    class="w-11 h-6"
+                                />
+                            </label>
                         </div>
-                    @endforeach
+
+                        <div class="flex items-center justify-between pt-2 border-t border-stone-100">
+                            <button
+                                type="button"
+                                wire:click="syncClientProfile({{ $selectedConversation->id }})"
+                                class="rounded-xl border border-stone-300 bg-white hover:bg-stone-50 px-3.5 py-2 text-xs font-medium text-stone-700 transition cursor-pointer"
+                            >
+                                Sync Profile from Meta
+                            </button>
+
+                            <button
+                                type="button"
+                                command="close"
+                                commandfor="conversation-thread-dialog"
+                                wire:click="closeThreadModal"
+                                class="rounded-xl bg-stone-900 hover:bg-stone-800 px-4 py-2 text-xs font-semibold text-white transition cursor-pointer"
+                            >
+                                Close
+                            </button>
+                        </div>
+                    </div>
                 </div>
             </div>
-        </div>
-    @endif
-</div>
+        @endif
+    </dialog>
 
+    <!-- Native <dialog> Confirmation Modal for Human Takeover Toggle -->
+    <dialog
+        wire:ignore.self
+        id="takeover-confirm-dialog"
+        aria-labelledby="takeover-confirm-title"
+        closedby="any"
+        x-data
+        x-effect="$wire.showTakeoverConfirmModal ? ($el.open || $el.showModal()) : ($el.open && $el.close())"
+        @close="if ($wire.showTakeoverConfirmModal) $wire.cancelTakeoverConfirmation()"
+        class="modern-dialog w-full max-w-md p-4"
+    >
+        @if($pendingTakeoverConversation)
+            @php
+                $isCurrentlyPaused = $pendingTakeoverConversation->is_paused_for_human;
+                $targetClientName = $pendingTakeoverConversation->display_name;
+            @endphp
+            <div class="bg-white rounded-2xl border border-stone-200 shadow-2xl w-full overflow-hidden">
+                <div class="px-6 py-4 border-b border-stone-200 flex items-center justify-between {{ $isCurrentlyPaused ? 'bg-emerald-50/70' : 'bg-amber-50/70' }}">
+                    <div class="flex items-center gap-2.5">
+                        <span aria-hidden="true" class="inline-flex items-center justify-center w-8 h-8 rounded-xl {{ $isCurrentlyPaused ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800' }}">
+                            @if($isCurrentlyPaused)
+                                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09z" />
+                                </svg>
+                            @else
+                                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
+                                </svg>
+                            @endif
+                        </span>
+                        <h1 id="takeover-confirm-title" class="text-sm font-bold text-stone-900">
+                            {{ $isCurrentlyPaused ? 'Return Thread to AI Auto-Responder?' : 'Enable Human Takeover?' }}
+                        </h1>
+                    </div>
+                    <button
+                        type="button"
+                        command="close"
+                        commandfor="takeover-confirm-dialog"
+                        wire:click="cancelTakeoverConfirmation"
+                        aria-label="Close confirmation dialog"
+                        class="text-stone-500 hover:text-stone-800 text-lg leading-none px-1.5 py-1 cursor-pointer"
+                    >
+                        &times;
+                    </button>
+                </div>
+
+                <div class="p-6 space-y-5">
+                    <p class="text-xs leading-relaxed text-stone-600">
+                        @if($isCurrentlyPaused)
+                            Disable Human Takeover for <strong>{{ $targetClientName }}</strong>? The Gemini AI concierge will resume replying automatically to new messages from this client.
+                        @else
+                            Turn on Human Takeover for <strong>{{ $targetClientName }}</strong>? Automated AI replies will stop for this client so you can reply manually in Meta Business Suite.
+                        @endif
+                    </p>
+
+                    <div class="flex items-center justify-end gap-2.5 pt-2 border-t border-stone-100">
+                        <button
+                            type="button"
+                            autofocus
+                            command="close"
+                            commandfor="takeover-confirm-dialog"
+                            wire:click="cancelTakeoverConfirmation"
+                            class="rounded-xl border border-stone-300 bg-white px-4 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50 cursor-pointer"
+                        >
+                            Cancel
+                        </button>
+                        <button
+                            type="button"
+                            wire:click="confirmTakeoverToggle"
+                            class="rounded-xl px-4 py-2 text-xs font-semibold text-white shadow-xs transition cursor-pointer {{ $isCurrentlyPaused ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-amber-600 hover:bg-amber-700' }}"
+                        >
+                            {{ $isCurrentlyPaused ? 'Yes, Resume AI' : 'Yes, Enable Human Takeover' }}
+                        </button>
+                    </div>
+                </div>
+            </div>
+        @endif
+    </dialog>
+</section>

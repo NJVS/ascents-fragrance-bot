@@ -136,6 +136,7 @@ class MetaWebhookAndDashboardTest extends TestCase
 
         $conversation = Conversation::where('sender_psid', 'PSID_CLIENT_100')->first();
         $this->assertNotNull($conversation);
+        $this->assertSame('Bianca Santos', $conversation->client_name);
         $this->assertEquals(2, $conversation->messages()->count());
 
         Http::assertSent(function ($request) {
@@ -187,67 +188,97 @@ class MetaWebhookAndDashboardTest extends TestCase
                     ],
                 ],
             ],
-        ])->assertStatus(200);
+            ])->assertStatus(200);
 
-        $this->assertEquals(0, $pausedConv->messages()->count());
-        Http::assertNothingSent();
-    }
+            $this->assertEquals(0, $pausedConv->messages()->count());
+            Http::assertNothingSent();
+        }
 
-    public function test_dashboard_and_livewire_components_work(): void
-    {
-        // Guests are redirected to /login for protected routes, while public routes remain accessible
-        $this->get('/dashboard')->assertRedirect('/login');
-        $this->get('/team')->assertRedirect('/login');
-        $this->get('/register')->assertStatus(404);
+        public function test_dashboard_and_livewire_components_work(): void
+        {
+            // Guests are redirected to /login for protected routes, while public routes remain accessible
+            $this->get('/dashboard')->assertRedirect('/login');
+            $this->get('/team')->assertRedirect('/login');
+            $this->get('/register')->assertStatus(404);
 
-        $this->get('/privacy-policy')
-            ->assertStatus(200)
-            ->assertSee('Privacy Policy')
-            ->assertSee('solely for responding to your event inquiries');
+            $this->get('/privacy-policy')
+                ->assertStatus(200)
+                ->assertSee('Privacy Policy')
+                ->assertSee('solely for responding to your event inquiries');
 
-        $this->getJson('/health')
-            ->assertStatus(200)
-            ->assertJson([
-                'status' => 'ok',
-                'service' => 'ascents-fragrance-bot',
-            ]);
+            $this->getJson('/health')
+                ->assertStatus(200)
+                ->assertJson([
+                    'status' => 'ok',
+                    'service' => 'ascents-fragrance-bot',
+                ]);
 
-        $admin = User::first();
-        $this->assertNotNull($admin);
+            $admin = User::first();
+            $this->assertNotNull($admin);
 
-        $this->actingAs($admin)
-            ->get('/dashboard')
-            ->assertStatus(200)
-            ->assertSee('áscents FRAGRANCE');
+            $this->actingAs($admin)
+                ->get('/dashboard')
+                ->assertStatus(200)
+                ->assertSee('ascents-logo.png')
+                ->assertSee('áscents FRAGRANCE');
 
-        $this->actingAs($admin)
-            ->get('/team')
-            ->assertStatus(200)
-            ->assertSee('App Roles');
+            $this->actingAs($admin)
+                ->get('/team')
+                ->assertStatus(200)
+                ->assertSee('ascents-logo.png')
+                ->assertSee('App Roles');
 
-        Livewire::actingAs($admin)
-            ->test(BotSettingsManager::class)
-            ->assertSet('isEnabled', true)
-            ->call('toggleBotStatus')
-            ->assertSet('isEnabled', false);
+            Livewire::actingAs($admin)
+                ->test(BotSettingsManager::class)
+                ->assertSet('isEnabled', true)
+                ->call('requestToggleConfirmation')
+                ->assertSet('showToggleConfirmModal', true)
+                ->call('cancelToggleConfirmation')
+                ->assertSet('showToggleConfirmModal', false)
+                ->assertSet('isEnabled', true)
+                ->call('requestToggleConfirmation')
+                ->call('confirmToggleBotStatus')
+                ->assertSet('showToggleConfirmModal', false)
+                ->assertSet('isEnabled', false);
 
-        $this->assertFalse(BotSetting::current()->fresh()->is_enabled);
+            $this->assertFalse(BotSetting::current()->fresh()->is_enabled);
 
-        $conversation = Conversation::first();
-        $initialPaused = $conversation->is_paused_for_human;
+            $conversation = Conversation::first();
+            $initialPaused = $conversation->is_paused_for_human;
 
-        Livewire::actingAs($admin)
-            ->test(ConversationMonitor::class)
-            ->call('toggleHumanTakeover', $conversation->id);
+            Livewire::actingAs($admin)
+                ->test(ConversationMonitor::class)
+                ->assertSee('Maria Santos')
+                ->assertSee('Camille Reyes')
+                ->assertDontSee('Pause AI')
+                ->set('search', '@camille.reyes')
+                ->assertSee('Camille Reyes')
+                ->assertDontSee('Maria Santos')
+                ->set('search', '')
+                ->call('selectConversation', $conversation->id)
+                ->assertSet('showThreadModal', true)
+                ->assertSet('modalTab', 'thread')
+                ->call('setModalTab', 'details')
+                ->assertSet('modalTab', 'details')
+                ->call('requestTakeoverConfirmation', $conversation->id)
+                ->assertSet('showTakeoverConfirmModal', true)
+                ->call('cancelTakeoverConfirmation')
+                ->assertSet('showTakeoverConfirmModal', false)
+                ->assertSet('pendingTakeoverConversationId', null)
+                ->call('requestTakeoverConfirmation', $conversation->id)
+                ->call('confirmTakeoverToggle')
+                ->assertSet('showTakeoverConfirmModal', false)
+                ->call('closeThreadModal')
+                ->assertSet('showThreadModal', false);
 
-        $this->assertSame(! $initialPaused, $conversation->fresh()->is_paused_for_human);
-    }
+            $this->assertSame(! $initialPaused, $conversation->fresh()->is_paused_for_human);
+        }
 
-    public function test_admin_management_adds_person_and_prevents_self_deletion(): void
-    {
-        $owner = User::firstOrFail();
+        public function test_admin_management_adds_person_and_prevents_self_deletion(): void
+        {
+            $owner = User::firstOrFail();
 
-        // Add an invited developer via AdminManagement modal
+            // Add an invited developer via AdminManagement modal
         Livewire::actingAs($owner)
             ->test(AdminManagement::class)
             ->call('openAddModal')
@@ -392,5 +423,47 @@ TEXT;
         $updatedPrompt = BotSetting::current()->fresh()->system_prompt;
         $this->assertStringContainsString('### EXTRACTED TONE & FAQ RULESET (FROM PAST CHATS)', $updatedPrompt);
         $this->assertStringContainsString("Greet clients by first name (e.g. 'Hello Maria! ✨')", $updatedPrompt);
+    }
+
+    public function test_prompt_sandbox_supports_multi_turn_thread_handover_and_reset(): void
+    {
+        $admin = User::firstOrFail();
+
+        Http::fake([
+            'generativelanguage.googleapis.com/*' => Http::sequence()
+                ->push([
+                    'candidates' => [[
+                        'content' => ['parts' => [['text' => 'Hi Maria! Our Premium 10ml for 100 pax is ₱11,000.']]],
+                    ]],
+                ], 200)
+                ->push([
+                    'candidates' => [[
+                        'content' => ['parts' => [['text' => "Hello Maria! I've flagged your conversation for our Booking Coordinator. [HUMAN_HANDOVER_REQUIRED]"]]],
+                    ]],
+                ], 200),
+        ]);
+
+        Livewire::actingAs($admin)
+            ->test(BotSettingsManager::class, ['mode' => 'sandbox'])
+            ->set('sandboxCustomerName', 'Maria')
+            ->set('sandboxPrompt', 'How much is 100 pax Premium?')
+            ->call('testPrompt')
+            ->assertSet('sandboxPrompt', '')
+            ->assertSet('sandboxHumanTakeover', false)
+            ->assertCount('sandboxMessages', 2)
+            ->set('sandboxPrompt', 'Great, I want to pay the 50% downpayment now!')
+            ->call('testPrompt')
+            ->assertSet('sandboxHumanTakeover', true)
+            ->assertCount('sandboxMessages', 4)
+            // Sending another message while Human Takeover is active should NOT call Gemini again
+            ->set('sandboxPrompt', 'Hello, anyone there?')
+            ->call('testPrompt')
+            ->assertCount('sandboxMessages', 5)
+            ->assertSee('Human Takeover is active on this test thread')
+            ->call('resetSandbox')
+            ->assertCount('sandboxMessages', 0)
+            ->assertSet('sandboxHumanTakeover', false);
+
+        Http::assertSentCount(2);
     }
 }
