@@ -33,6 +33,12 @@ php artisan migrate --force
 echo "==> Ensuring initial áscents FRAGRANCE bot settings and templates are seeded..."
 php artisan db:seed --force
 
+# Re-apply ownership in case artisan created/updated cache or SQLite files as root
+chown -R www-data:www-data /var/www/html/storage /var/www/html/bootstrap/cache /var/www/html/database
+
+echo "==> Starting Laravel queue worker in background..."
+su -s /bin/bash www-data -c "while true; do php /var/www/html/artisan queue:work --sleep=1 --tries=2 --max-time=3600; sleep 2; done" &
+
 echo "==> Starting Apache on port ${PORT}..."
 exec apache2-foreground
 

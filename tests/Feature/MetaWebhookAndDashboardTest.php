@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\ProcessMetaWebhookMessage;
 use App\Livewire\AdminManagement;
 use App\Livewire\BotSettingsManager;
 use App\Livewire\ConversationMonitor;
@@ -15,6 +16,7 @@ use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Laravel\Socialite\Facades\Socialite;
 use Laravel\Socialite\Two\User as SocialiteUser;
 use Livewire\Livewire;
@@ -35,9 +37,33 @@ class MetaWebhookAndDashboardTest extends TestCase
             'services.meta.verify_token' => 'ascents_secret_verify_token',
             'services.meta.page_access_token' => 'meta_page_token_test_123',
             'services.meta.graph_version' => 'v21.0',
+            'services.meta.app_secret' => 'meta_app_secret_test_123',
             'services.gemini.api_key' => 'gemini_key_test_123',
             'services.gemini.model' => 'gemini-3.5-flash-lite',
         ]);
+    }
+
+    /**
+     * Post a webhook payload signed with a valid X-Hub-Signature-256 HMAC header.
+     */
+    protected function postSignedMetaWebhook(array $payload)
+    {
+        $rawBody = json_encode($payload, JSON_THROW_ON_ERROR);
+        $signature = 'sha256='.hash_hmac('sha256', $rawBody, (string) config('services.meta.app_secret'));
+
+        return $this->call(
+            'POST',
+            '/api/webhook/meta',
+            [],
+            [],
+            [],
+            [
+                'CONTENT_TYPE' => 'application/json',
+                'HTTP_ACCEPT' => 'application/json',
+                'HTTP_X_HUB_SIGNATURE_256' => $signature,
+            ],
+            $rawBody
+        );
     }
 
     public function test_meta_webhook_verification_succeeds_with_valid_token(): void
@@ -59,7 +85,7 @@ class MetaWebhookAndDashboardTest extends TestCase
     {
         Http::fake();
 
-        $response = $this->postJson('/api/webhook/meta', [
+        $response = $this->postSignedMetaWebhook([
             'object' => 'page',
             'entry' => [
                 [
@@ -109,7 +135,7 @@ class MetaWebhookAndDashboardTest extends TestCase
             ], 200),
         ]);
 
-        $response = $this->postJson('/api/webhook/meta', [
+        $response = $this->postSignedMetaWebhook([
             'object' => 'page',
             'entry' => [
                 [
@@ -192,7 +218,7 @@ class MetaWebhookAndDashboardTest extends TestCase
             'is_paused_for_human' => true,
         ]);
 
-        $this->postJson('/api/webhook/meta', [
+        $this->postSignedMetaWebhook([
             'object' => 'page',
             'entry' => [
                 [
@@ -620,7 +646,7 @@ REPLY;
             ], 200),
         ]);
 
-        $this->postJson('/api/webhook/meta', [
+        $this->postSignedMetaWebhook([
             'object' => 'instagram',
             'entry' => [[
                 'messaging' => [[
@@ -746,5 +772,64 @@ REPLY;
             ->assertSet('sandboxHumanTakeover', true)
             ->assertSee('Booking Coordinator')
             ->assertSee('finishReason: SAFETY');
+    }
+
+    public function test_meta_webhook_rejects_invalid_signature_queues_jobs_deduplicates_mid_and_honors_delete_my_data(): void
+    {
+        // 1. Missing or invalid X-Hub-Signature-256 must be rejected with 403
+        $this->postJson('/api/webhook/meta', [
+            'object' => 'page',
+            'entry' => [[
+                'messaging' => [[
+                    'sender' => ['id' => 'PSID_UNSIGNED'],
+                    'message' => ['mid' => 'm_unsigned_1', 'text' => 'Hello'],
+                ]],
+            ]],
+        ])->assertStatus(403);
+
+        // 2. Queued dispatch + message.mid deduplication
+        Queue::fake();
+
+        $duplicatePayload = [
+            'object' => 'page',
+            'entry' => [[
+                'messaging' => [[
+                    'sender' => ['id' => 'PSID_DEDUPE_1'],
+                    'message' => ['mid' => 'm_dedupe_abc123', 'text' => 'Hi! Rates po?'],
+                ]],
+            ]],
+        ];
+
+        $this->postSignedMetaWebhook($duplicatePayload)->assertStatus(200);
+        $this->postSignedMetaWebhook($duplicatePayload)->assertStatus(200);
+
+        Queue::assertPushed(ProcessMetaWebhookMessage::class, 1);
+
+        // 3. "DELETE MY DATA" deletes conversation, messages, and cached profile even when paused for human
+        $conv = Conversation::create([
+            'sender_psid' => 'PSID_DELETE_ME',
+            'client_name' => 'Delete Test User',
+            'platform' => 'messenger',
+            'is_paused_for_human' => true,
+        ]);
+        $conv->messages()->create(['role' => 'user', 'content' => 'My old inquiry']);
+        Cache::put('meta_psid_first_name:PSID_DELETE_ME', 'Delete', now()->addHour());
+
+        Http::fake([
+            'graph.facebook.com/v21.0/me/messages*' => Http::response(['message_id' => 'm_del_confirm'], 200),
+        ]);
+
+        (new ProcessMetaWebhookMessage('PSID_DELETE_ME', 'DELETE MY DATA', 'messenger'))
+            ->handle(app(\App\Services\MetaHandoverService::class));
+
+        $this->assertDatabaseMissing('conversations', ['sender_psid' => 'PSID_DELETE_ME']);
+        $this->assertDatabaseMissing('messages', ['conversation_id' => $conv->id]);
+        $this->assertNull(Cache::get('meta_psid_first_name:PSID_DELETE_ME'));
+
+        Http::assertSent(function ($request) {
+            return $request->url() === 'https://graph.facebook.com/v21.0/me/messages'
+                && data_get($request->data(), 'recipient.id') === 'PSID_DELETE_ME'
+                && str_contains((string) data_get($request->data(), 'message.text'), 'permanently deleted');
+        });
     }
 }
