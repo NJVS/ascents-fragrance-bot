@@ -280,17 +280,47 @@
                 >
                     <div class="p-6 space-y-3">
                         @forelse($selectedConversation->messages as $msg)
-                            <div class="flex {{ $msg->role === 'model' ? 'justify-end' : 'justify-start' }}">
-                                <div class="max-w-[85%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed shadow-2xs {{ $msg->role === 'model' ? 'bg-stone-900 text-stone-100 rounded-br-xs' : 'bg-white border border-stone-200 text-stone-800 rounded-bl-xs' }}">
-                                    <div class="flex items-center justify-between gap-4 mb-1 text-[10px] {{ $msg->role === 'model' ? 'text-amber-400' : 'text-stone-400' }}">
-                                        <span class="font-semibold uppercase">
-                                            {{ $msg->role === 'model' ? 'áscents AI' : $modalDisplayName }}
-                                        </span>
-                                        <span>{{ $msg->created_at?->format('M d, h:i A') }}</span>
+                            @if($msg->role === 'user')
+                                <div class="flex justify-start">
+                                    <div class="max-w-[85%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed shadow-2xs bg-white border border-stone-200 text-stone-800 rounded-bl-xs">
+                                        <div class="flex items-center justify-between gap-4 mb-1 text-[10px] text-stone-400">
+                                            <span class="font-semibold uppercase">{{ $modalDisplayName }}</span>
+                                            <span>{{ $msg->created_at?->format('M d, h:i A') }}</span>
+                                        </div>
+                                        <div class="whitespace-pre-line">{{ $msg->content }}</div>
                                     </div>
-                                    <div class="whitespace-pre-line">{{ $msg->content }}</div>
                                 </div>
-                            </div>
+                            @else
+                                @php
+                                    $msgSegments = \App\Models\ReplyTemplate::parseReplySegments($msg->content);
+                                    $singleImageMap = \App\Models\ReplyTemplate::singleImageAssetMap();
+                                @endphp
+                                @foreach($msgSegments as $seg)
+                                    @if($seg['type'] === 'text')
+                                        <div class="flex justify-end">
+                                            <div class="max-w-[85%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed shadow-2xs bg-stone-900 text-stone-100 rounded-br-xs">
+                                                <div class="flex items-center justify-between gap-4 mb-1 text-[10px] text-amber-400">
+                                                    <span class="font-semibold uppercase">áscents AI</span>
+                                                    <span>{{ $msg->created_at?->format('M d, h:i A') }}</span>
+                                                </div>
+                                                <div class="whitespace-pre-line">{{ $seg['content'] }}</div>
+                                            </div>
+                                        </div>
+                                    @elseif(isset($singleImageMap[$seg['type']]))
+                                        <div class="flex justify-end">
+                                            <div class="rounded-2xl px-3 py-2 text-[11px] bg-stone-900 text-amber-300 border border-stone-800 rounded-br-xs">
+                                                📎 {{ $singleImageMap[$seg['type']]['label'] }}
+                                            </div>
+                                        </div>
+                                    @elseif($seg['type'] === 'package_images')
+                                        <div class="flex justify-end">
+                                            <div class="rounded-2xl px-3 py-2 text-[11px] bg-stone-900 text-emerald-300 border border-stone-800 rounded-br-xs">
+                                                📎 Sent 5 Package, Scent &amp; Social images
+                                            </div>
+                                        </div>
+                                    @endif
+                                @endforeach
+                            @endif
                         @empty
                             <p class="text-xs text-stone-500 text-center py-8">No messages recorded in this conversation yet.</p>
                         @endforelse

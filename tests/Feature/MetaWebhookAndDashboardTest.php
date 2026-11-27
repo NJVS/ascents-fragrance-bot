@@ -149,9 +149,25 @@ class MetaWebhookAndDashboardTest extends TestCase
 
             return str_contains($systemInstruction, $expectedToday)
                 && str_contains($systemInstruction, "The customer's name is Bianca. Greet them naturally using their first name (e.g. 'Hello Bianca!'). NEVER use generic pet names like 'love', 'dear', or 'babe'.")
+                && str_contains($systemInstruction, 'NEVER USE ASTERISKS (*)')
+                && str_contains($systemInstruction, '### 1B. INITIAL CLIENT MESSAGE RULE')
+                && str_contains($systemInstruction, '### 1C. PRICE VISIBILITY & PACKAGE DETAILS RULE')
+                && str_contains($systemInstruction, 'MIXED / COMBINED PACKAGE QUOTATION RULE')
+                && str_contains($systemInstruction, 'MULTIPLE SEPARATE QUOTATIONS TO COMPARE OPTIONS')
+                && str_contains($systemInstruction, 'ALWAYS SEND INCLUSIONS & BOTTLE SAMPLE PHOTO ON THE NEXT CHAT BOX AFTER QUOTATION')
+                && str_contains($systemInstruction, '200+ pax (including 300, 500, 700 pax)')
+                && str_contains($systemInstruction, 'Client Asks for Our Address / Pick-Up or Company Details')
+                && str_contains($systemInstruction, 'Client Asks Us to Join a Group Chat')
+                && str_contains($systemInstruction, 'Client Asks for Email / Formal Copy of Quotation or Sample Contract')
+                && str_contains($systemInstruction, '### 5C. RETAIL / SINGLE PERFUME PURCHASE RULE')
+                && str_contains($systemInstruction, 'based in Cavite and catering to Metro Manila and South areas around Cavite')
+                && str_contains($systemInstruction, '### 5D. BOOTH SIZE / DIMENSIONS RULE')
+                && str_contains($systemInstruction, 'DO NOT RESEND QUOTATION ON NON-PRICING DETAIL UPDATES')
+                && str_contains($systemInstruction, 'NEVER trigger handover on "how to book?" or general booking questions if NO quotation has been sent yet!')
+                && str_contains($systemInstruction, 'IF THE DATE DOES NOT QUALIFY (less than 3 months away) OR NO EVENT DATE IS GIVEN YET: DO NOT MENTION THE EARLY BIRD DISCOUNT AT ALL.')
                 && str_contains($systemInstruction, '### OFFICIAL REPLY TEMPLATES & TONE EXAMPLES')
                 && str_contains($systemInstruction, 'Perfume Bar Packages & Rates (5ml / 10ml / 30ml)')
-                && str_contains($systemInstruction, 'Hello Bianca! ✨ Welcome to **áscents FRAGRANCE**')
+                && str_contains($systemInstruction, 'Hello Bianca! ✨ Welcome to áscents FRAGRANCE')
                 && ! str_contains($systemInstruction, '{name}')
                 && data_get($request->data(), 'contents.0.role') === 'user'
                 && data_get($request->data(), 'contents.0.parts.0.text') === 'Hi! How much is your 100 pax perfume booth?';
@@ -245,6 +261,15 @@ class MetaWebhookAndDashboardTest extends TestCase
 
             $conversation = Conversation::first();
             $initialPaused = $conversation->is_paused_for_human;
+
+            Http::fake([
+                'graph.facebook.com/v21.0/me/custom_labels*' => Http::response([
+                    'data' => [
+                        ['id' => 'LBL_HUMAN_TAKEOVER_1', 'page_label_name' => 'Human Takeover'],
+                    ],
+                ], 200),
+                'graph.facebook.com/v21.0/*' => Http::response(['success' => true], 200),
+            ]);
 
             Livewire::actingAs($admin)
                 ->test(ConversationMonitor::class)
@@ -465,5 +490,261 @@ TEXT;
             ->assertSet('sandboxHumanTakeover', false);
 
         Http::assertSentCount(2);
+    }
+
+    public function test_initial_inquiry_splits_into_separate_chat_boxes_and_sequenced_images(): void
+    {
+        $multiBubbleReply = <<<'REPLY'
+Hi! ✨ thank you for your message! Can we please ask for the following details so we can assist you better:
+
+Type of event:
+Date & Time:
+Location/ Venue:
+No. of pax:
+Package:
+
+[NEXT_CHAT]
+
+Hi {name}! Packages start at 3,900php! Would you like a detailed price list? Kindly click the link here for more details.
+
+Rates and Packages:
+https://tinyurl.com/mv92jn8f
+
+✨ Please note that our rates are subject to change. Booking early allows you to lock in our lowest rates before prices increase.✨
+
+[SEND_CATALOG_COVER]
+
+[NEXT_CHAT]
+
+Hi {name} 👋 I'm Neil, here's the package for your review, just let me know po which package you prefer and we can make a quotation po for you 😊 Thank you!
+
+[SEND_PACKAGE_IMAGES]
+REPLY;
+
+        $segments = ReplyTemplate::parseReplySegments(
+            ReplyTemplate::replaceNamePlaceholders($multiBubbleReply, 'Maria')
+        );
+
+        $this->assertCount(5, $segments);
+        $this->assertSame('text', $segments[0]['type']);
+        $this->assertStringContainsString('Type of event:', $segments[0]['content']);
+        $this->assertSame('text', $segments[1]['type']);
+        $this->assertStringContainsString('Hi Maria! Packages start at 3,900php!', $segments[1]['content']);
+        $this->assertSame('catalog_cover', $segments[2]['type']);
+        $this->assertSame('text', $segments[3]['type']);
+        $this->assertStringContainsString("Hi Maria 👋 I'm Neil", $segments[3]['content']);
+        $this->assertSame('package_images', $segments[4]['type']);
+
+        // Verify [SEND_SCENTS_IMAGE] splits into text + scents_image segment and renders best-seller-scents.jpg
+        $testerReply = "Hello {name}! ✨ Yes, we can give a 10 pcs 5ml tester kit! Kindly share your Lalamove details (delivery shouldered by client). [SEND_SCENTS_IMAGE]";
+        $testerSegments = ReplyTemplate::parseReplySegments(
+            ReplyTemplate::replaceNamePlaceholders($testerReply, 'Maria')
+        );
+
+        $this->assertCount(2, $testerSegments);
+        $this->assertSame('text', $testerSegments[0]['type']);
+        $this->assertSame('scents_image', $testerSegments[1]['type']);
+
+        // Verify sandbox splits the single Gemini reply into distinct chatbox items & single scents image
+        $admin = User::firstOrFail();
+
+        Http::fake([
+            'generativelanguage.googleapis.com/*' => Http::sequence()
+                ->push([
+                    'candidates' => [[
+                        'content' => ['parts' => [['text' => $multiBubbleReply]]],
+                    ]],
+                ], 200)
+                ->push([
+                    'candidates' => [[
+                        'content' => ['parts' => [['text' => $testerReply]]],
+                    ]],
+                ], 200),
+        ]);
+
+        Livewire::actingAs($admin)
+            ->test(BotSettingsManager::class, ['mode' => 'sandbox'])
+            ->set('sandboxCustomerName', 'Maria')
+            ->set('sandboxPrompt', 'Hi! How much po?')
+            ->call('testPrompt')
+            ->assertCount('sandboxMessages', 6) // 1 user message + 5 model chat boxes
+            ->assertSee('Type of event:')
+            ->assertSee('Hi Maria! Packages start at 3,900php!')
+            ->assertSee("Hi Maria 👋 I'm Neil");
+
+        Livewire::actingAs($admin)
+            ->test(BotSettingsManager::class, ['mode' => 'sandbox'])
+            ->set('sandboxCustomerName', 'Maria')
+            ->set('sandboxPrompt', 'Could I request sample scents for our clients?')
+            ->call('testPrompt')
+            ->assertCount('sandboxMessages', 3) // 1 user + 1 text + 1 best-seller-scents.jpg card
+            ->assertSee('10 pcs 5ml tester kit')
+            ->assertSee('best-seller-scents.jpg');
+    }
+
+    public function test_human_handover_passes_thread_control_and_assigns_human_takeover_label(): void
+    {
+        Cache::forget('meta_custom_label_id:'.md5('human takeover'));
+        Cache::forget('meta_psid_profile:IG_CLIENT_999');
+        Cache::forget('meta_psid_first_name:IG_CLIENT_999');
+
+        Http::fake([
+            'graph.facebook.com/v21.0/IG_CLIENT_999*' => Http::response([
+                'name' => 'Blossom de Lima',
+                'username' => 'blossom.delima',
+            ], 200),
+            'generativelanguage.googleapis.com/*' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [[
+                        'text' => 'Hello Blossom! ✨ Someone from our team will reply shortly! 🤍 [HUMAN_HANDOVER_REQUIRED]',
+                    ]]],
+                ]],
+            ], 200),
+            'graph.facebook.com/v21.0/me/messages*' => Http::response([
+                'recipient_id' => 'IG_CLIENT_999',
+                'message_id' => 'm_handover_1',
+            ], 200),
+            'graph.facebook.com/v21.0/me/pass_thread_control*' => Http::response([
+                'success' => true,
+            ], 200),
+            'graph.facebook.com/v21.0/me/take_thread_control*' => Http::response([
+                'success' => true,
+            ], 200),
+            'graph.facebook.com/v21.0/me/custom_labels*' => Http::response([
+                'data' => [
+                    ['id' => 'LBL_HUMAN_TAKEOVER_99', 'page_label_name' => 'Human Takeover'],
+                ],
+            ], 200),
+            'graph.facebook.com/v21.0/LBL_HUMAN_TAKEOVER_99/label*' => Http::response([
+                'success' => true,
+            ], 200),
+        ]);
+
+        $this->postJson('/api/webhook/meta', [
+            'object' => 'instagram',
+            'entry' => [[
+                'messaging' => [[
+                    'sender' => ['id' => 'IG_CLIENT_999'],
+                    'message' => ['text' => 'Please join our Viber group chat for this event!'],
+                ]],
+            ]],
+        ])->assertStatus(200);
+
+        $conversation = Conversation::where('sender_psid', 'IG_CLIENT_999')->firstOrFail();
+        $this->assertTrue($conversation->is_paused_for_human);
+
+        // Option B: Handover Protocol passes thread control to Instagram Inbox (1217981644879628)
+        Http::assertSent(function ($request) {
+            return $request->url() === 'https://graph.facebook.com/v21.0/me/pass_thread_control'
+                && data_get($request->data(), 'recipient.id') === 'IG_CLIENT_999'
+                && data_get($request->data(), 'target_app_id') === '1217981644879628';
+        });
+
+        // Custom Label: Assigns the "Human Takeover" custom label to the user
+        Http::assertSent(function ($request) {
+            return $request->url() === 'https://graph.facebook.com/v21.0/LBL_HUMAN_TAKEOVER_99/label'
+                && $request->method() === 'POST'
+                && data_get($request->data(), 'user') === 'IG_CLIENT_999';
+        });
+
+        // Verify resuming AI from ConversationMonitor calls take_thread_control and removes the label
+        $admin = User::firstOrFail();
+        Livewire::actingAs($admin)
+            ->test(ConversationMonitor::class)
+            ->call('requestTakeoverConfirmation', $conversation->id)
+            ->call('confirmTakeoverToggle');
+
+        $this->assertFalse($conversation->fresh()->is_paused_for_human);
+
+        Http::assertSent(function ($request) {
+            return $request->url() === 'https://graph.facebook.com/v21.0/me/take_thread_control'
+                && data_get($request->data(), 'recipient.id') === 'IG_CLIENT_999';
+        });
+
+        Http::assertSent(function ($request) {
+            return $request->url() === 'https://graph.facebook.com/v21.0/LBL_HUMAN_TAKEOVER_99/label'
+                && $request->method() === 'DELETE'
+                && data_get($request->data(), 'user') === 'IG_CLIENT_999';
+        });
+    }
+
+    public function test_bottle_image_tags_parse_to_distinct_files_and_render_in_sandbox(): void
+    {
+        foreach (ReplyTemplate::singleImageAssetMap() as $asset) {
+            $this->assertFileExists(public_path('images/packages/'.$asset['file']));
+        }
+
+        $singleSegments = ReplyTemplate::parseReplySegments("GRAND PACKAGE\n[SEND_BOTTLE_30ML]");
+        $this->assertCount(2, $singleSegments);
+        $this->assertSame('bottle_30ml', $singleSegments[1]['type']);
+
+        $multiSegments = ReplyTemplate::parseReplySegments("Multiple Quotes\n[NEXT_CHAT]\nInclusions\n[SEND_BOTTLE_SHOWCASE]");
+        $this->assertCount(3, $multiSegments);
+        $this->assertSame('bottle_showcase', $multiSegments[2]['type']);
+
+        $boothSegments = ReplyTemplate::parseReplySegments("Length: 4 ft, Width: 2 ft, Height: 3 ft\n[SEND_BOOTH_DIMENSIONS]");
+        $this->assertCount(2, $boothSegments);
+        $this->assertSame('booth_dimensions', $boothSegments[1]['type']);
+
+        $admin = User::firstOrFail();
+        Http::fake([
+            'generativelanguage.googleapis.com/*' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [[
+                        'text' => "QUOTATION\n\n[NEXT_CHAT]\n\nInclusions\n[SEND_BOTTLE_SHOWCASE]",
+                    ]]],
+                ]],
+            ], 200),
+        ]);
+
+        Livewire::actingAs($admin)
+            ->test(BotSettingsManager::class, ['mode' => 'sandbox'])
+            ->set('sandboxCustomerName', 'Maria')
+            ->set('sandboxPrompt', 'Pasend po ng 5ml, 10ml, and 30ml for 200 pax')
+            ->call('testPrompt')
+            ->assertSet('sandboxImagesTriggered', true)
+            ->assertCount('sandboxMessages', 4) // 1 user + quotation + inclusions + bottle-showcase.jpg
+            ->assertSee('bottle-showcase.jpg');
+    }
+
+    public function test_gemini_parser_handles_thought_parts_and_safety_block_fallback(): void
+    {
+        $admin = User::firstOrFail();
+
+        Http::fake([
+            'generativelanguage.googleapis.com/*' => Http::sequence()
+                // Turn 1: thought part in parts[0], actual reply in parts[1]
+                ->push([
+                    'candidates' => [[
+                        'finishReason' => 'STOP',
+                        'content' => [
+                            'parts' => [
+                                ['thought' => true, 'text' => 'Internal reasoning that must not be shown'],
+                                ['text' => 'Hello Maria! ✨ Here is your clean reply.'],
+                            ],
+                        ],
+                    ]],
+                ], 200)
+                // Turn 2: safety block with empty content (e.g., "send the DP")
+                ->push([
+                    'candidates' => [[
+                        'finishReason' => 'SAFETY',
+                    ]],
+                ], 200),
+        ]);
+
+        Livewire::actingAs($admin)
+            ->test(BotSettingsManager::class, ['mode' => 'sandbox'])
+            ->set('sandboxCustomerName', 'Maria')
+            ->set('sandboxPrompt', 'Hi!')
+            ->call('testPrompt')
+            ->assertSet('sandboxError', null)
+            ->assertSee('Hello Maria! ✨ Here is your clean reply.')
+            ->assertDontSee('Internal reasoning that must not be shown')
+            ->set('sandboxPrompt', 'where i can send the DP po?')
+            ->call('testPrompt')
+            ->assertSet('sandboxHumanTakeover', true)
+            ->assertSee('Booking Coordinator')
+            ->assertSee('finishReason: SAFETY');
     }
 }

@@ -230,32 +230,97 @@
     @endif
 
     @if(in_array($mode, ['full', 'sandbox'], true))
-    <!-- Multi-Turn Test Prompt Sandbox Chatbox -->
-    <section aria-labelledby="sandbox-heading" class="bg-white rounded-2xl border border-stone-200/80 shadow-sm overflow-hidden flex flex-col">
+    <!-- Meta Business Suite Style Test Prompt Sandbox -->
+    <section
+        aria-labelledby="sandbox-heading"
+        x-data="{
+            pendingMessage: '',
+            isSending: false,
+            scrollToBottom() {
+                this.$nextTick(() => {
+                    if (this.$refs.chatViewport) {
+                        this.$refs.chatViewport.scrollTop = this.$refs.chatViewport.scrollHeight;
+                    }
+                });
+            },
+            submitSandbox() {
+                const inputEl = this.$refs.sandboxInput;
+                const text = (inputEl ? inputEl.value : (this.$wire.sandboxPrompt || '')).trim();
+                if (!text || this.isSending) return;
+
+                this.$wire.sandboxPrompt = text;
+                this.pendingMessage = text;
+                this.isSending = true;
+
+                if (inputEl) {
+                    inputEl.value = '';
+                    inputEl.style.height = 'auto';
+                }
+
+                this.scrollToBottom();
+
+                this.$wire.testPrompt().finally(() => {
+                    this.pendingMessage = '';
+                    this.isSending = false;
+                    this.scrollToBottom();
+                    if (this.$refs.sandboxInput) {
+                        this.$refs.sandboxInput.focus();
+                    }
+                });
+            }
+        }"
+        class="bg-white rounded-2xl border border-stone-200/80 shadow-sm overflow-hidden flex flex-col"
+    >
         <!-- Sandbox Header -->
-        <div class="px-6 py-4 border-b border-stone-100 bg-gradient-to-r from-amber-50/70 via-stone-50 to-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-                <div class="flex flex-wrap items-center gap-2">
-                    <span aria-hidden="true" class="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-amber-600 text-white text-xs font-bold">AI</span>
-                    <h2 id="sandbox-heading" class="text-sm font-semibold text-stone-900 uppercase tracking-wider">Test Prompt Sandbox</h2>
-                    @if($sandboxHumanTakeover)
-                        <span class="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900 ring-1 ring-amber-300">
-                            <span aria-hidden="true" class="w-1.5 h-1.5 rounded-full bg-amber-600"></span>
-                            Human Takeover Active
-                        </span>
-                    @else
-                        <span class="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-600/20">
-                            <span aria-hidden="true" class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                            AI Responding ({{ $modelName }})
-                        </span>
-                    @endif
+        <div class="px-6 py-4 border-b border-stone-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+                @php
+                    $simName = trim($sandboxCustomerName) !== '' ? trim($sandboxCustomerName) : 'Customer';
+                    $simInitials = collect(explode(' ', $simName))
+                        ->filter()
+                        ->map(fn ($part) => mb_strtoupper(mb_substr($part, 0, 1)))
+                        ->take(2)
+                        ->implode('');
+                @endphp
+                <div class="w-9 h-9 rounded-full bg-stone-900 text-amber-300 flex items-center justify-center font-semibold text-xs shrink-0" aria-hidden="true">
+                    {{ $simInitials ?: 'C' }}
                 </div>
-                <p class="text-xs text-stone-500 mt-0.5">
-                    Simulate a full multi-turn Messenger/Instagram conversation (up to last 10 messages context) and test automatic Human Takeover transitions.
-                </p>
+                <div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <h2 id="sandbox-heading" class="text-sm font-semibold text-stone-900">
+                            Test Prompt Sandbox &mdash; {{ $simName }}
+                        </h2>
+                        @if($sandboxHumanTakeover)
+                            <span class="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900">
+                                <span aria-hidden="true" class="w-1.5 h-1.5 rounded-full bg-amber-600"></span>
+                                Human Takeover Active
+                            </span>
+                        @else
+                            <span class="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">
+                                <span aria-hidden="true" class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                                AI Active ({{ $modelName }})
+                            </span>
+                        @endif
+                    </div>
+                    <p class="text-[11px] text-stone-500 mt-0.5">
+                        Meta Business Suite inbox simulation &bull; Multi-turn memory (last 10 turns)
+                    </p>
+                </div>
             </div>
 
             <div class="flex flex-wrap items-center gap-2 shrink-0">
+                <div class="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-[#F0F2F5]/80 px-2.5 py-1">
+                    <label for="sandbox-customer-name" class="text-[11px] font-medium text-stone-500">Client:</label>
+                    <input
+                        id="sandbox-customer-name"
+                        type="text"
+                        wire:model.live.debounce.300ms="sandboxCustomerName"
+                        autocomplete="given-name"
+                        placeholder="Maria"
+                        class="w-24 bg-transparent text-xs font-semibold text-stone-800 focus:outline-none"
+                    />
+                </div>
+
                 <button
                     type="button"
                     wire:click="toggleSandboxHumanTakeover"
@@ -278,112 +343,153 @@
             </div>
         </div>
 
-        <!-- Chat Thread Viewport -->
+        <!-- Meta Business Suite Clean White Chat Viewport -->
         <div
-            x-data
-            x-effect="$wire.sandboxMessages.length; $nextTick(() => { $el.scrollTop = $el.scrollHeight; })"
-            class="bg-stone-50/70 p-6 min-h-[320px] max-h-[480px] overflow-y-auto custom-scroller space-y-4"
+            x-ref="chatViewport"
+            x-effect="$wire.sandboxMessages.length; scrollToBottom()"
+            class="bg-white px-5 py-6 min-h-[340px] max-h-[500px] overflow-y-auto custom-scroller"
         >
+            @php
+                $singleImageMap = \App\Models\ReplyTemplate::singleImageAssetMap();
+            @endphp
             @forelse($sandboxMessages as $index => $msg)
+                @php
+                    $msgType = $msg['type'] ?? 'text';
+                    $prevMsg = $sandboxMessages[$index - 1] ?? null;
+                    $nextMsg = $sandboxMessages[$index + 1] ?? null;
+                    $isFirstInGroup = ! $prevMsg || $prevMsg['role'] !== $msg['role'];
+                    $isLastInGroup = ! $nextMsg || $nextMsg['role'] !== $msg['role'];
+                    $showTimeDivider = $isFirstInGroup && (! $prevMsg || ($prevMsg['timestamp'] ?? '') !== ($msg['timestamp'] ?? ''));
+                @endphp
+
+                @if($showTimeDivider && ! empty($msg['timestamp']))
+                    <div class="text-center text-[11px] font-medium text-stone-400 {{ $index === 0 ? 'mb-3' : 'my-3' }}">
+                        {{ $msg['timestamp'] }}
+                    </div>
+                @endif
+
                 @if($msg['role'] === 'user')
-                    <div wire:key="sandbox-msg-{{ $index }}" class="flex justify-start">
-                        <div class="max-w-[82%] rounded-2xl rounded-bl-xs bg-white border border-stone-200 px-4 py-3 text-xs leading-relaxed text-stone-800 shadow-2xs">
-                            <div class="flex items-center justify-between gap-4 mb-1 text-[10px] text-stone-400">
-                                <span class="font-semibold uppercase text-stone-600">
-                                    {{ trim($sandboxCustomerName) !== '' ? $sandboxCustomerName : 'Customer' }}
-                                </span>
-                                <span>{{ $msg['timestamp'] }}</span>
+                    <div wire:key="sandbox-msg-{{ $index }}" class="flex items-end gap-2 justify-start {{ $isFirstInGroup ? 'mt-2.5' : 'mt-1' }}">
+                        <!-- Show avatar aligned beside the last bubble in a consecutive customer group -->
+                        @if($isLastInGroup)
+                            <div class="w-7 h-7 rounded-full bg-stone-900 text-amber-300 flex items-center justify-center font-semibold text-[10px] shrink-0" aria-hidden="true">
+                                {{ $simInitials ?: 'C' }}
                             </div>
+                        @else
+                            <div class="w-7 shrink-0" aria-hidden="true"></div>
+                        @endif
+
+                        <div class="max-w-[75%] rounded-[18px] bg-[#F0F2F5] text-[#050505] px-3.5 py-2 text-[13px] leading-snug">
                             <div class="whitespace-pre-line">{{ $msg['content'] }}</div>
                         </div>
                     </div>
-                @else
-                    @php
-                        $cleanMsgDisplay = str_replace('[HUMAN_HANDOVER_REQUIRED]', '', $msg['content']);
-                        $msgSegments = explode('[SEND_PACKAGE_IMAGES]', $cleanMsgDisplay, 2);
-                        $msgBeforeImages = trim($msgSegments[0] ?? '');
-                        $msgAfterImages = trim($msgSegments[1] ?? '');
-                    @endphp
-                    <div wire:key="sandbox-msg-{{ $index }}" class="flex justify-end">
-                        <div class="max-w-[88%] rounded-2xl rounded-br-xs bg-stone-900 text-stone-100 p-4 space-y-3 shadow-sm">
-                            <div class="flex flex-wrap items-center justify-between gap-3 border-b border-stone-800 pb-2 text-[10px]">
-                                <span class="font-semibold uppercase tracking-wider text-amber-400">
-                                    áscents AI &bull; {{ $msg['timestamp'] }}
-                                </span>
-                                <div class="flex items-center gap-1.5">
-                                    @if(! empty($msg['has_images']))
-                                        <span class="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-medium text-emerald-300 ring-1 ring-emerald-400/30">
-                                            Catalogue + 5 Posters
-                                        </span>
-                                    @endif
-                                    @if(! empty($msg['handover_triggered']))
-                                        <span class="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-medium text-amber-300 ring-1 ring-amber-400/30">
-                                            Human Takeover Triggered
-                                        </span>
-                                    @endif
-                                </div>
+                @elseif(isset($singleImageMap[$msgType]))
+                    @php $singleImage = $singleImageMap[$msgType]; @endphp
+                    <div wire:key="sandbox-msg-{{ $index }}" class="flex flex-col items-end {{ $isFirstInGroup ? 'mt-2.5' : 'mt-1' }}">
+                        <a href="{{ asset('images/packages/'.$singleImage['file']) }}" target="_blank" rel="noopener" class="group block max-w-[230px] rounded-2xl overflow-hidden border border-stone-200 bg-white shadow-2xs">
+                            <img src="{{ asset('images/packages/'.$singleImage['file']) }}" alt="{{ $singleImage['alt'] }}" class="w-full h-56 object-cover group-hover:scale-[1.02] motion-reduce:transform-none transition duration-200" />
+                            <span class="visually-hidden">{{ $singleImage['alt'] }} (opens in new tab)</span>
+                        </a>
+                        @if($isLastInGroup)
+                            <div class="mt-1 text-[11px] text-stone-500 flex items-center gap-1.5">
+                                <span>Sent by <strong class="font-semibold text-stone-700">áscents AI</strong></span>
+                                @if(! empty($msg['handover_triggered']))
+                                    <span class="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">Human Takeover Triggered</span>
+                                @endif
                             </div>
-
-                            @if($msgBeforeImages !== '')
-                                <div class="text-xs leading-relaxed whitespace-pre-line text-stone-200">{{ $msgBeforeImages }}</div>
-                            @endif
-
-                            @if(! empty($msg['has_images']))
-                                <div class="max-w-[220px]">
-                                    <a href="{{ asset('images/packages/catalogue-cover.jpg') }}" target="_blank" rel="noopener" class="group block rounded-xl overflow-hidden border border-stone-700 bg-stone-950">
-                                        <img src="{{ asset('images/packages/catalogue-cover.jpg') }}" alt="Perfume Bar for Events Catalogue Cover" class="w-full h-48 object-cover group-hover:scale-105 motion-reduce:transform-none transition duration-200" />
-                                        <div class="px-2 py-1 text-[10px] font-medium text-amber-300 text-center">
-                                            Catalogue Cover<span class="visually-hidden"> (opens in new tab)</span>
-                                        </div>
-                                    </a>
-                                </div>
-                            @endif
-
-                            @if($msgAfterImages !== '')
-                                <div class="text-xs leading-relaxed whitespace-pre-line text-stone-200 bg-stone-800/70 rounded-xl p-3 border border-stone-700/70">{{ $msgAfterImages }}</div>
-                            @endif
-
-                            @if(! empty($msg['has_images']))
-                                <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1">
-                                    @foreach([
-                                        ['perfume-bar.jpg', 'Perfume Bar Package', '1. Perfume Bar'],
-                                        ['home-spray-bar.jpg', 'Home Spray Bar Package', '2. Home Spray'],
-                                        ['best-seller-scents.jpg', 'Best Seller Scents', '3. Scents'],
-                                        ['bottle-showcase.jpg', 'Bottle Showcase', '4. Bottles'],
-                                        ['connect-with-us.jpg', 'Connect With Us', '5. Socials'],
-                                    ] as [$file, $alt, $caption])
-                                        <a href="{{ asset('images/packages/'.$file) }}" target="_blank" rel="noopener" class="group block rounded-lg overflow-hidden border border-stone-700 bg-stone-950">
-                                            <img src="{{ asset('images/packages/'.$file) }}" alt="{{ $alt }}" class="w-full h-28 object-cover group-hover:scale-105 motion-reduce:transform-none transition duration-200" />
-                                            <div class="px-1.5 py-1 text-[10px] font-medium text-stone-300 text-center truncate">
-                                                {{ $caption }}<span class="visually-hidden"> (opens in new tab)</span>
-                                            </div>
-                                        </a>
-                                    @endforeach
-                                </div>
-                            @endif
+                        @endif
+                    </div>
+                @elseif($msgType === 'package_images')
+                    <div wire:key="sandbox-msg-{{ $index }}" class="flex flex-col items-end {{ $isFirstInGroup ? 'mt-2.5' : 'mt-1' }}">
+                        <div class="max-w-[85%] rounded-2xl border border-stone-200 bg-[#F0F2F5]/60 p-2 grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                            @foreach([
+                                ['perfume-bar.jpg', 'Perfume Bar Package', '1. Perfume Bar'],
+                                ['home-spray-bar.jpg', 'Home Spray Bar Package', '2. Home Spray'],
+                                ['best-seller-scents.jpg', 'Best Seller Scents', '3. Scents'],
+                                ['bottle-showcase.jpg', 'Bottle Showcase', '4. Bottles'],
+                                ['connect-with-us.jpg', 'Connect With Us', '5. Socials'],
+                            ] as [$file, $alt, $caption])
+                                <a href="{{ asset('images/packages/'.$file) }}" target="_blank" rel="noopener" class="group block rounded-xl overflow-hidden border border-stone-200 bg-white">
+                                    <img src="{{ asset('images/packages/'.$file) }}" alt="{{ $alt }}" class="w-full h-28 object-cover group-hover:scale-[1.03] motion-reduce:transform-none transition duration-200" />
+                                    <div class="px-1.5 py-1 text-[10px] font-medium text-stone-700 text-center truncate">
+                                        {{ $caption }}<span class="visually-hidden"> (opens in new tab)</span>
+                                    </div>
+                                </a>
+                            @endforeach
                         </div>
+                        @if($isLastInGroup)
+                            <div class="mt-1 text-[11px] text-stone-500 flex items-center gap-1.5">
+                                <span>Sent by <strong class="font-semibold text-stone-700">áscents AI</strong></span>
+                                @if(! empty($msg['handover_triggered']))
+                                    <span class="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">Human Takeover Triggered</span>
+                                @endif
+                            </div>
+                        @endif
+                    </div>
+                @else
+                    <div wire:key="sandbox-msg-{{ $index }}" class="flex flex-col items-end {{ $isFirstInGroup ? 'mt-2.5' : 'mt-1' }}">
+                        <div class="max-w-[75%] rounded-[18px] bg-[#8B2CF5] text-white px-3.5 py-2 text-[13px] leading-snug shadow-2xs">
+                            <div class="whitespace-pre-line">{{ $msg['content'] }}</div>
+                        </div>
+                        @if($isLastInGroup)
+                            <div class="mt-1 text-[11px] text-stone-500 flex items-center gap-1.5">
+                                <span>Sent by <strong class="font-semibold text-stone-700">áscents AI</strong></span>
+                                @if(! empty($msg['handover_triggered']))
+                                    <span class="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">Human Takeover Triggered</span>
+                                @endif
+                            </div>
+                        @endif
                     </div>
                 @endif
             @empty
-                <div class="h-full min-h-[240px] flex flex-col items-center justify-center text-center px-4">
-                    <div class="w-11 h-11 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center mb-3" aria-hidden="true">
+                <div x-show="!pendingMessage" class="h-full min-h-[260px] flex flex-col items-center justify-center text-center px-4">
+                    <div class="w-11 h-11 rounded-full bg-[#8B2CF5]/10 text-[#8B2CF5] flex items-center justify-center mb-3" aria-hidden="true">
                         <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M8.625 12a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0H8.25m4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0H12m4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0h-.375M21 12c0 4.556-4.03 8.25-9 8.25a9.764 9.764 0 01-2.555-.337A5.972 5.972 0 015.41 20.97a5.969 5.969 0 01-.474-.065 4.48 4.48 0 00.978-2.025c.09-.457-.133-.901-.467-1.226C3.93 16.178 3 14.189 3 12c0-4.556 4.03-8.25 9-8.25s9 3.694 9 8.25z" />
                         </svg>
                     </div>
-                    <p class="text-sm font-semibold text-stone-800">Start a Simulated Customer Conversation</p>
+                    <p class="text-sm font-semibold text-stone-800">Start a Meta Business Suite Test Conversation</p>
                     <p class="text-xs text-stone-500 mt-1 max-w-md">
-                        Send multiple follow-up messages below to test multi-turn memory, package quotations, early-bird date checks, and automatic Human Takeover handoff.
+                        Send a sample inquiry below (or pick a quick prompt) to preview multi-bubble replies, catalog attachments, quotations, and Human Takeover.
                     </p>
                 </div>
             @endforelse
 
+            <!-- Instant Optimistic Customer Bubble & AI Typing Indicator -->
+            <template x-if="pendingMessage">
+                <div>
+                    <div class="flex items-end gap-2 justify-start mt-2.5">
+                        <div class="w-7 h-7 rounded-full bg-stone-900 text-amber-300 flex items-center justify-center font-semibold text-[10px] shrink-0" aria-hidden="true">
+                            {{ $simInitials ?: 'C' }}
+                        </div>
+                        <div class="max-w-[75%] rounded-[18px] bg-[#F0F2F5] text-[#050505] px-3.5 py-2 text-[13px] leading-snug">
+                            <div class="whitespace-pre-line" x-text="pendingMessage"></div>
+                        </div>
+                    </div>
+
+                    <div
+                        x-show="isSending && !$wire.sandboxHumanTakeover && $wire.isEnabled"
+                        role="status"
+                        aria-live="polite"
+                        class="flex flex-col items-end mt-2.5"
+                    >
+                        <div class="inline-flex items-center gap-1.5 rounded-[18px] bg-[#8B2CF5]/12 text-[#8B2CF5] px-3.5 py-2.5">
+                            <span class="w-1.5 h-1.5 rounded-full bg-[#8B2CF5] animate-bounce motion-reduce:animate-none" style="animation-delay: 0ms" aria-hidden="true"></span>
+                            <span class="w-1.5 h-1.5 rounded-full bg-[#8B2CF5] animate-bounce motion-reduce:animate-none" style="animation-delay: 150ms" aria-hidden="true"></span>
+                            <span class="w-1.5 h-1.5 rounded-full bg-[#8B2CF5] animate-bounce motion-reduce:animate-none" style="animation-delay: 300ms" aria-hidden="true"></span>
+                            <span class="visually-hidden">áscents AI is typing a reply</span>
+                        </div>
+                        <div class="mt-1 text-[11px] text-stone-400">áscents AI is typing...</div>
+                    </div>
+                </div>
+            </template>
+
             @if($sandboxHumanTakeover)
-                <div role="status" class="rounded-xl bg-amber-50 border border-amber-200 p-3.5 text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div role="status" class="mt-4 rounded-xl bg-amber-50 border border-amber-200 p-3.5 text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
                         <p class="font-semibold">Human Takeover Active for This Thread</p>
                         <p class="text-[11px] text-amber-800 mt-0.5">
-                            New customer messages will be logged without an AI auto-reply—just like in production.
+                            New customer messages will appear on the left without an AI auto-reply.
                         </p>
                     </div>
                     <div class="flex items-center gap-2 shrink-0">
@@ -398,91 +504,93 @@
             @endif
 
             @if($sandboxError)
-                <div role="alert" class="rounded-xl bg-rose-50 border border-rose-200 p-3.5 text-xs text-rose-800">
+                <div role="alert" class="mt-4 rounded-xl bg-rose-50 border border-rose-200 p-3.5 text-xs text-rose-800">
                     <p class="font-semibold">Sandbox Notice</p>
                     <p class="mt-0.5">{{ $sandboxError }}</p>
                 </div>
             @endif
         </div>
 
-        <!-- Chat Composer & Quick Follow-Up Presets -->
-        <div class="p-5 border-t border-stone-200 bg-white space-y-3">
-            <div class="flex flex-wrap items-center gap-2">
-                <span class="text-xs font-medium text-stone-500">Quick prompts:</span>
+        <!-- Meta Business Suite Auto-Growing Textarea Composer -->
+        <div class="px-5 py-3.5 border-t border-stone-200 bg-white space-y-2.5">
+            <div class="flex flex-wrap items-center gap-1.5">
+                <span class="text-[11px] font-medium text-stone-400 mr-1">Quick prompts:</span>
                 <button
                     type="button"
                     wire:click="fillSampleQuestion('Hi! How much po are your packages? Can you send your rates?')"
-                    class="text-xs px-3 py-1 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 transition cursor-pointer"
+                    class="text-[11px] px-2.5 py-1 rounded-full bg-[#F0F2F5] hover:bg-[#8B2CF5]/10 hover:text-[#8B2CF5] text-stone-700 transition cursor-pointer"
                 >
                     First Inquiry + Photos
                 </button>
                 <button
                     type="button"
                     wire:click="fillSampleQuestion('Can I get a quotation for Premium 10ml for 100 pax? Our event is on March 20, 2027.')"
-                    class="text-xs px-3 py-1 rounded-full bg-stone-100 hover:bg-amber-50 hover:text-amber-800 text-stone-700 transition cursor-pointer"
+                    class="text-[11px] px-2.5 py-1 rounded-full bg-[#F0F2F5] hover:bg-[#8B2CF5]/10 hover:text-[#8B2CF5] text-stone-700 transition cursor-pointer"
                 >
                     100 Pax Quotation
                 </button>
                 <button
                     type="button"
                     wire:click="fillSampleQuestion('What are your Best Seller Scents for the Perfume Bar and 50ml Home Spray Bar?')"
-                    class="text-xs px-3 py-1 rounded-full bg-stone-100 hover:bg-amber-50 hover:text-amber-800 text-stone-700 transition cursor-pointer"
+                    class="text-[11px] px-2.5 py-1 rounded-full bg-[#F0F2F5] hover:bg-[#8B2CF5]/10 hover:text-[#8B2CF5] text-stone-700 transition cursor-pointer"
                 >
                     Best Seller Scents
                 </button>
                 <button
                     type="button"
                     wire:click="fillSampleQuestion('We want to lock in our event date on December 12 and pay the 50% downpayment now. Where do we send payment?')"
-                    class="text-xs px-3 py-1 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 transition cursor-pointer"
+                    class="text-[11px] px-2.5 py-1 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 transition cursor-pointer"
                 >
                     50% Downpayment / Handover
                 </button>
             </div>
 
-            <form wire:submit="testPrompt" aria-label="Test Gemini prompt sandbox" class="flex flex-col sm:flex-row gap-3">
-                <div class="sm:w-44">
-                    <label for="sandbox-customer-name" class="visually-hidden">Simulated Customer First Name</label>
-                    <input
-                        id="sandbox-customer-name"
-                        type="text"
-                        wire:model="sandboxCustomerName"
-                        autocomplete="given-name"
-                        enterkeyhint="next"
-                        placeholder="Customer Name (e.g. Maria)"
-                        class="w-full rounded-xl border border-stone-300 bg-stone-50 px-3.5 py-2.5 text-base sm:text-xs font-medium text-stone-800 placeholder-stone-400 focus:bg-white focus:border-amber-600 focus:outline-none focus:ring-2 focus:ring-amber-600/20"
-                    />
-                </div>
-                <div class="flex-1">
+            <form @submit.prevent="submitSandbox()" aria-label="Test Gemini prompt sandbox" class="space-y-1.5">
+                <div class="flex items-end gap-2 rounded-2xl border border-stone-200 bg-[#F0F2F5]/75 px-3.5 py-2 focus-within:bg-white focus-within:border-[#8B2CF5] focus-within:ring-2 focus-within:ring-[#8B2CF5]/15 transition">
                     <label for="sandbox-prompt" class="visually-hidden">Sample customer message</label>
-                    <input
+                    <textarea
                         id="sandbox-prompt"
-                        type="text"
+                        x-ref="sandboxInput"
                         wire:model="sandboxPrompt"
+                        rows="1"
                         enterkeyhint="send"
                         required
+                        x-data="{
+                            resize() {
+                                $el.style.height = 'auto';
+                                $el.style.height = Math.min($el.scrollHeight, 144) + 'px';
+                            }
+                        }"
+                        x-init="resize(); $watch('$wire.sandboxPrompt', () => $nextTick(() => resize()))"
+                        @input="resize()"
+                        @keydown.enter="if (!$event.shiftKey) { $event.preventDefault(); submitSandbox(); }"
                         @error('sandboxPrompt') aria-invalid="true" aria-describedby="sandbox-prompt-error" @enderror
-                        placeholder="Type a customer message to continue the conversation..."
-                        class="w-full rounded-xl border border-stone-300 bg-white px-4 py-2.5 text-base sm:text-sm text-stone-800 placeholder-stone-400 focus:border-amber-600 focus:outline-none focus:ring-2 focus:ring-amber-600/20"
-                    />
-                </div>
-                <button
-                    type="submit"
-                    wire:loading.attr="disabled"
-                    wire:target="testPrompt"
-                    class="inline-flex items-center justify-center gap-2 rounded-xl bg-amber-600 px-5 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-amber-700 disabled:opacity-60 transition cursor-pointer shrink-0"
-                >
-                    <svg aria-hidden="true" wire:loading.remove wire:target="testPrompt" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.876L5.999 12zm0 0h7.5" />
-                    </svg>
-                    <progress wire:loading wire:target="testPrompt" aria-label="Sending test message" class="loading-spinner"></progress>
-                    <span wire:loading.remove wire:target="testPrompt">Send Message</span>
-                    <span wire:loading wire:target="testPrompt">Replying...</span>
-                </button>
-            </form>
+                        placeholder="Reply as {{ $simName }}... (Enter to send, Shift+Enter for new line)"
+                        class="flex-1 resize-none bg-transparent py-1 text-base sm:text-[13px] leading-snug text-stone-900 placeholder-stone-500 focus:outline-none max-h-36 overflow-y-auto custom-scroller"
+                    ></textarea>
 
-            @error('sandboxPrompt')
-                <p id="sandbox-prompt-error" class="text-xs text-rose-600">{{ $message }}</p>
-            @enderror
+                    <button
+                        type="submit"
+                        :disabled="isSending"
+                        aria-label="Send message"
+                        class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-[#8B2CF5] hover:bg-[#7A20E0] text-white shadow-xs disabled:opacity-60 transition cursor-pointer shrink-0"
+                    >
+                        <svg aria-hidden="true" x-show="!isSending" class="w-4 h-4 translate-x-[1px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.876L5.999 12zm0 0h7.5" />
+                        </svg>
+                        <template x-if="isSending">
+                            <progress aria-label="Sending test message" class="loading-spinner"></progress>
+                        </template>
+                    </button>
+                </div>
+
+                <div class="flex items-center justify-between px-1 text-[11px] text-stone-400">
+                    <span>Press <kbd class="font-mono text-stone-500">Enter</kbd> to send &bull; <kbd class="font-mono text-stone-500">Shift + Enter</kbd> for new line</span>
+                    @error('sandboxPrompt')
+                        <p id="sandbox-prompt-error" class="text-xs text-rose-600 font-medium">{{ $message }}</p>
+                    @enderror
+                </div>
+            </form>
         </div>
     </section>
     @endif

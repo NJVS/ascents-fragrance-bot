@@ -47,6 +47,9 @@ return [
         'graph_version' => env('META_GRAPH_VERSION', 'v21.0'),
         'app_id' => env('META_APP_ID'),
         'app_secret' => env('META_APP_SECRET'),
+        'handover_label' => env('META_HANDOVER_LABEL', 'Human Takeover'),
+        'fb_inbox_app_id' => env('META_FB_INBOX_APP_ID', '263902037430900'),
+        'ig_inbox_app_id' => env('META_IG_INBOX_APP_ID', '1217981644879628'),
     ],
 
     'facebook' => [

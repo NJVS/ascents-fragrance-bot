@@ -4,7 +4,9 @@ namespace App\Livewire;
 
 use App\Models\BotSetting;
 use App\Models\ReplyTemplate;
+use App\Services\GeminiResponseParser;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Livewire\Attributes\On;
 use Livewire\Component;
 use Throwable;
@@ -152,9 +154,9 @@ class BotSettingsManager extends Component
         // Append the simulated customer's message to the test thread
         $this->sandboxMessages[] = [
             'role' => 'user',
+            'type' => 'text',
             'content' => $userMessage,
             'timestamp' => now()->format('h:i A'),
-            'has_images' => false,
             'handover_triggered' => false,
         ];
 
@@ -187,17 +189,27 @@ class BotSettingsManager extends Component
             $promptWithDate = "Today's Date: ".now()->format('F j, Y')."\n\n".$this->systemPrompt;
             $fullSystemInstruction = ReplyTemplate::appendActiveTemplatesToPrompt($promptWithDate, $customerName);
 
-            // Mirror MetaWebhookController by sending up to the last 10 messages in chronological order
-            $contents = collect($this->sandboxMessages)
-                ->take(-10)
-                ->values()
-                ->map(fn (array $msg) => [
-                    'role' => $msg['role'],
-                    'parts' => [
-                        ['text' => $msg['content']],
-                    ],
-                ])
-                ->all();
+            // Merge consecutive model text bubbles into valid alternating turns for Gemini context
+            $turns = [];
+            foreach ($this->sandboxMessages as $msg) {
+                if (($msg['type'] ?? 'text') !== 'text' || trim((string) ($msg['content'] ?? '')) === '') {
+                    continue;
+                }
+
+                $lastIdx = count($turns) - 1;
+                if ($lastIdx >= 0 && $turns[$lastIdx]['role'] === $msg['role']) {
+                    $turns[$lastIdx]['parts'][0]['text'] .= "\n\n".$msg['content'];
+                } else {
+                    $turns[] = [
+                        'role' => $msg['role'],
+                        'parts' => [
+                            ['text' => $msg['content']],
+                        ],
+                    ];
+                }
+            }
+
+            $contents = array_slice($turns, -10);
 
             $response = Http::timeout(25)->post(
                 "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$apiKey}",
@@ -208,6 +220,7 @@ class BotSettingsManager extends Component
                         ],
                     ],
                     'contents' => $contents,
+                    'safetySettings' => GeminiResponseParser::defaultSafetySettings(),
                 ]
             );
 
@@ -218,18 +231,30 @@ class BotSettingsManager extends Component
                 return;
             }
 
-            $reply = trim((string) data_get($response->json(), 'candidates.0.content.parts.0.text', ''));
+            $payload = is_array($response->json()) ? $response->json() : [];
+            $reply = GeminiResponseParser::extractText($payload);
 
             if ($reply === '') {
-                $this->sandboxError = 'Gemini returned an empty response.';
+                $reason = GeminiResponseParser::describeEmptyReason($payload);
+                Log::warning('Gemini returned empty text in Test Prompt Sandbox.', [
+                    'model' => $model,
+                    'reason' => $reason,
+                ]);
 
-                return;
+                if (GeminiResponseParser::isSafetyBlocked($payload)) {
+                    $reply = GeminiResponseParser::safetyFallbackHandoverReply($customerName);
+                    $this->sandboxError = "Gemini safety filter triggered ({$reason}) — fell back to Human Takeover handover reply.";
+                } else {
+                    $this->sandboxError = "Gemini returned an empty response ({$reason}).";
+
+                    return;
+                }
             }
 
             $reply = ReplyTemplate::replaceNamePlaceholders($reply, $customerName);
 
             $handoverTriggered = str_contains($reply, '[HUMAN_HANDOVER_REQUIRED]');
-            $imagesTriggered = str_contains($reply, '[SEND_PACKAGE_IMAGES]');
+            $imagesTriggered = ReplyTemplate::hasImageTag($reply);
 
             if ($handoverTriggered) {
                 $this->sandboxHumanTakeover = true;
@@ -239,13 +264,29 @@ class BotSettingsManager extends Component
             $this->sandboxImagesTriggered = $imagesTriggered;
             $this->sandboxResponse = $reply;
 
-            $this->sandboxMessages[] = [
-                'role' => 'model',
-                'content' => $reply,
-                'timestamp' => now()->format('h:i A'),
-                'has_images' => $imagesTriggered,
-                'handover_triggered' => $handoverTriggered,
-            ];
+            $segments = ReplyTemplate::parseReplySegments($reply);
+            $timestamp = now()->format('h:i A');
+
+            if (empty($segments)) {
+                $this->sandboxMessages[] = [
+                    'role' => 'model',
+                    'type' => 'text',
+                    'content' => trim(str_replace('[HUMAN_HANDOVER_REQUIRED]', '', $reply)),
+                    'timestamp' => $timestamp,
+                    'handover_triggered' => $handoverTriggered,
+                ];
+            } else {
+                $lastSegIdx = count($segments) - 1;
+                foreach ($segments as $segIdx => $segment) {
+                    $this->sandboxMessages[] = [
+                        'role' => 'model',
+                        'type' => $segment['type'],
+                        'content' => $segment['content'] ?? '',
+                        'timestamp' => $timestamp,
+                        'handover_triggered' => $handoverTriggered && $segIdx === $lastSegIdx,
+                    ];
+                }
+            }
         } catch (Throwable $e) {
             $this->sandboxError = 'Request failed: '.$e->getMessage();
         }

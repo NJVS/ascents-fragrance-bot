@@ -6,6 +6,8 @@ use App\Models\BotSetting;
 use App\Models\Conversation;
 use App\Models\Message;
 use App\Models\ReplyTemplate;
+use App\Services\GeminiResponseParser;
+use App\Services\MetaHandoverService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Cache;
@@ -138,6 +140,7 @@ class MetaWebhookController extends Controller
                         ],
                     ],
                     'contents' => $contents,
+                    'safetySettings' => GeminiResponseParser::defaultSafetySettings(),
                 ]
             );
 
@@ -150,21 +153,32 @@ class MetaWebhookController extends Controller
                 return response('EVENT_RECEIVED', 200);
             }
 
-            $rawReply = trim((string) data_get($geminiResponse->json(), 'candidates.0.content.parts.0.text', ''));
+            $geminiPayload = is_array($geminiResponse->json()) ? $geminiResponse->json() : [];
+            $rawReply = GeminiResponseParser::extractText($geminiPayload);
 
             if ($rawReply === '') {
-                return response('EVENT_RECEIVED', 200);
+                $reason = GeminiResponseParser::describeEmptyReason($geminiPayload);
+                Log::warning('Gemini returned empty text in MetaWebhookController.', [
+                    'sender_psid' => $senderPsid,
+                    'model' => $modelName,
+                    'reason' => $reason,
+                ]);
+
+                if (GeminiResponseParser::isSafetyBlocked($geminiPayload)) {
+                    $rawReply = GeminiResponseParser::safetyFallbackHandoverReply($customerName);
+                } else {
+                    return response('EVENT_RECEIVED', 200);
+                }
             }
 
             // Ensure any literal {name} placeholder in the generated reply is also replaced
             $rawReply = ReplyTemplate::replaceNamePlaceholders($rawReply, $customerName);
 
             // Automatically pause AI if the handover marker was triggered by the model
-            if (str_contains($rawReply, '[HUMAN_HANDOVER_REQUIRED]')) {
+            $handoverTriggered = str_contains($rawReply, '[HUMAN_HANDOVER_REQUIRED]');
+            if ($handoverTriggered) {
                 $conversation->update(['is_paused_for_human' => true]);
             }
-
-            $shouldSendPackageImages = str_contains($rawReply, '[SEND_PACKAGE_IMAGES]');
 
             // Save the AI reply to the messages table
             $conversation->messages()->create([
@@ -172,44 +186,39 @@ class MetaWebhookController extends Controller
                 'content' => $rawReply,
             ]);
 
-            // Send reply (and package images if triggered) back to Meta Graph API v21.0
+            // Send sequenced chat bubbles & images back to Meta Graph API v21.0
             $pageAccessToken = config('services.meta.page_access_token');
             $graphVersion = config('services.meta.graph_version', 'v21.0');
 
             if (! empty($pageAccessToken)) {
-                $textWithoutHandover = str_replace('[HUMAN_HANDOVER_REQUIRED]', '', $rawReply);
+                $segments = ReplyTemplate::parseReplySegments($rawReply);
+                $singleImageMap = ReplyTemplate::singleImageAssetMap();
 
-                if ($shouldSendPackageImages) {
-                    $segments = explode('[SEND_PACKAGE_IMAGES]', $textWithoutHandover, 2);
-                    $beforeImagesText = trim($segments[0] ?? '');
-                    $afterImagesText = trim($segments[1] ?? '');
-
-                    if ($beforeImagesText !== '') {
-                        $this->sendTextToMeta($senderPsid, $beforeImagesText, $pageAccessToken, $graphVersion);
+                foreach ($segments as $segment) {
+                    if ($segment['type'] === 'text' && ! empty($segment['content'])) {
+                        $this->sendTextToMeta($senderPsid, $segment['content'], $pageAccessToken, $graphVersion);
+                    } elseif (isset($singleImageMap[$segment['type']])) {
+                        $this->sendImagesToMeta($senderPsid, [
+                            public_path('images/packages/'.$singleImageMap[$segment['type']]['file']),
+                        ], $pageAccessToken, $graphVersion);
+                    } elseif ($segment['type'] === 'package_images') {
+                        $this->sendImagesToMeta($senderPsid, [
+                            public_path('images/packages/perfume-bar.jpg'),
+                            public_path('images/packages/home-spray-bar.jpg'),
+                            public_path('images/packages/best-seller-scents.jpg'),
+                            public_path('images/packages/bottle-showcase.jpg'),
+                            public_path('images/packages/connect-with-us.jpg'),
+                        ], $pageAccessToken, $graphVersion);
                     }
+                }
 
-                    // Send the Catalogue Cover image right under the first chat message
-                    $this->sendImagesToMeta($senderPsid, [
-                        public_path('images/packages/catalogue-cover.jpg'),
-                    ], $pageAccessToken, $graphVersion);
-
-                    if ($afterImagesText !== '') {
-                        $this->sendTextToMeta($senderPsid, $afterImagesText, $pageAccessToken, $graphVersion);
-                    }
-
-                    // Send the 5 detailed package, scents, bottle showcase & social posters
-                    $this->sendImagesToMeta($senderPsid, [
-                        public_path('images/packages/perfume-bar.jpg'),
-                        public_path('images/packages/home-spray-bar.jpg'),
-                        public_path('images/packages/best-seller-scents.jpg'),
-                        public_path('images/packages/bottle-showcase.jpg'),
-                        public_path('images/packages/connect-with-us.jpg'),
-                    ], $pageAccessToken, $graphVersion);
-                } else {
-                    $cleanReply = trim($textWithoutHandover);
-                    if ($cleanReply !== '') {
-                        $this->sendTextToMeta($senderPsid, $cleanReply, $pageAccessToken, $graphVersion);
-                    }
+                // Pass thread control to native Meta Business Suite Inbox & attach "Human Takeover" label after sending reply
+                if ($handoverTriggered) {
+                    app(MetaHandoverService::class)->handOffToHumanInbox(
+                        $senderPsid,
+                        $platform,
+                        'Human Takeover triggered by ascents AI'
+                    );
                 }
             }
         } catch (Throwable $e) {

@@ -3,6 +3,7 @@
 namespace App\Livewire;
 
 use App\Models\Conversation;
+use App\Services\MetaHandoverService;
 use Illuminate\Support\Facades\Http;
 use Livewire\Component;
 use Throwable;
@@ -71,10 +72,25 @@ class ConversationMonitor extends Component
     public function toggleHumanTakeover(int $conversationId): void
     {
         $conversation = Conversation::findOrFail($conversationId);
+        $nextPausedState = ! $conversation->is_paused_for_human;
 
         $conversation->update([
-            'is_paused_for_human' => ! $conversation->is_paused_for_human,
+            'is_paused_for_human' => $nextPausedState,
         ]);
+
+        $handoverService = app(MetaHandoverService::class);
+        if ($nextPausedState) {
+            $handoverService->handOffToHumanInbox(
+                $conversation->sender_psid,
+                (string) ($conversation->platform ?: 'messenger'),
+                'Human Takeover enabled manually from admin dashboard'
+            );
+        } else {
+            $handoverService->resumeAiControl(
+                $conversation->sender_psid,
+                'AI auto-responder resumed manually from admin dashboard'
+            );
+        }
     }
 
     public function syncClientProfile(int $conversationId): void

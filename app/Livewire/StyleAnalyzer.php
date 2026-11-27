@@ -3,6 +3,7 @@
 namespace App\Livewire;
 
 use App\Models\BotSetting;
+use App\Services\GeminiResponseParser;
 use Illuminate\Support\Facades\Http;
 use Livewire\Component;
 use Livewire\WithFileUploads;
@@ -189,10 +190,12 @@ PROMPT;
                 return;
             }
 
-            $extracted = trim((string) data_get($response->json(), 'candidates.0.content.parts.0.text', ''));
+            $payload = is_array($response->json()) ? $response->json() : [];
+            $extracted = GeminiResponseParser::extractText($payload);
 
             if ($extracted === '') {
-                $this->errorMessage = 'Gemini returned an empty analysis.';
+                $reason = GeminiResponseParser::describeEmptyReason($payload);
+                $this->errorMessage = "Gemini returned an empty analysis ({$reason}).";
 
                 return;
             }
