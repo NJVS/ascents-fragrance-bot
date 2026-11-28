@@ -339,68 +339,8 @@ PROMPT;
             ]
         );
 
-        // Seed sample conversations for the Admin Dashboard monitor
-        $conv1 = Conversation::updateOrCreate(
-            ['sender_psid' => '7948201948271645'],
-            [
-                'client_name' => 'Maria Santos',
-                'client_username' => 'maria.santos',
-                'platform' => 'messenger',
-                'is_paused_for_human' => false,
-            ]
-        );
-
-        $conv1->messages()->delete();
-        $conv1Messages = [
-            ['role' => 'user', 'content' => 'Hi! How much po are your Perfume Bar packages for our wedding?'],
-            ['role' => 'model', 'content' => "Hi! ✨ thank you for your message! Can we please ask for the following details so we can assist you better:\n\nType of event:\nDate & Time:\nLocation/ Venue:\nNo. of pax:\nPackage:\n\n[NEXT_CHAT]\n\nHi Maria! Packages start at 3,900php! Would you like a detailed price list? Kindly click the link here for more details.\n\nRates and Packages:\nhttps://tinyurl.com/mv92jn8f\n\n✨ Please note that our rates are subject to change. Booking early allows you to lock in our lowest rates before prices increase.✨\n\n[SEND_CATALOG_COVER]\n\n[NEXT_CHAT]\n\nHi Maria 👋 I'm Neil, here's the package for your review, just let me know po which package you prefer and we can make a quotation po for you 😊 Thank you!\n\n[SEND_PACKAGE_IMAGES]"],
-            ['role' => 'user', 'content' => 'Thanks! Can I get a quotation for Premium 10ml for 100pax? Our wedding is on March 20, 2027 in Tagaytay.'],
-            ['role' => 'model', 'content' => "Hello Maria, here’s our sample quotation. If you have any other request for change just let us know. \n\nQUOTATION\n\nPackage: Premium 10ml for 100pax\nSubtotal: 11,000\n\nTranspo Fee: 1,500 (can be waived for 200+ pax packages)\n\nDISCOUNT:\n-500pesos off for 3months early booking\n\nDownpayment 50% of\nTotal 12,000 = 6,000"],
-            ['role' => 'user', 'content' => 'Nice! What scents are included and how many scents can we choose for 100pax?'],
-            ['role' => 'model', 'content' => "Hi Maria! ✨ For Premium 10ml (100 pax), you can choose up to four (4) scents with 2-4 hours service setup! 🌿\n\n5ML-30ML PERFUME SCENTS\n\nFOR MEN:\n1. Lacoste Red\n2. Bvlgari Extreme\n3. 1 Million Paco Rabanne\n4. Acqua Di Gio\n5. Versace Eros\n\nFOR WOMEN:\n1. Lanvin Eclat D'Arpege\n2. Bvlgari Amethyste\n3. Jo Malone Peony & Blush\n4. Chanel No. 5\n5. Ariana Grande Cloud\n\nWhich 4 scents would you like, Maria? 🤍"],
-            ['role' => 'user', 'content' => 'Love Lanvin Eclat, Jo Malone Peony & Blush, Lacoste Red, and Acqua Di Gio! Also do you have Home Spray option if we decide to switch?'],
-            ['role' => 'model', 'content' => "Great picks, Maria! ✨ Yes, our 50ml Home Spray Bar - Deluxe (100 pax) is ₱14,500.00 (6 Home Spray scents, Organza Pouches, or +₱20/pax for Chanel Glass Bottle).\n\nJust let me know if you prefer Premium 10ml or Home Spray Deluxe for March 20, 2027! 😊"],
-        ];
-
-        foreach ($conv1Messages as $offset => $msgData) {
-            $msg = Message::create([
-                'conversation_id' => $conv1->id,
-                'role' => $msgData['role'],
-                'content' => $msgData['content'],
-            ]);
-            $msg->timestamps = false;
-            $timestamp = now()->subMinutes((count($conv1Messages) - $offset) * 4);
-            $msg->forceFill(['created_at' => $timestamp, 'updated_at' => $timestamp])->saveQuietly();
-        }
-
-        $conv2 = Conversation::updateOrCreate(
-            ['sender_psid' => 'IG_90284716253849'],
-            [
-                'client_name' => 'Camille Reyes',
-                'client_username' => 'camille.reyes',
-                'platform' => 'instagram',
-                'is_paused_for_human' => true,
-            ]
-        );
-
-        $conv2->messages()->delete();
-        $conv2Messages = [
-            ['role' => 'user', 'content' => 'Hi! Available po ba kayo on December 18 for 150 pax?'],
-            ['role' => 'model', 'content' => "Hi Camille! ✨ Yes, we are available on December 18! Which bottle size or package do you prefer for 150 pax (Classic 5ml, Premium 10ml, Grand 30ml Perfume Bar, or 50ml Home Spray Bar) so I can send your quotation? 🤍"],
-            ['role' => 'user', 'content' => 'Sa Shangri-La BGC po! We want to lock in December 18 for the 150 pax Grand 30ml Perfume Bar! How do we pay the 50% downpayment?'],
-            ['role' => 'model', 'content' => "Hello Camille! ✨ We'd love to be at Shangri-La BGC on December 18 for Grand 30ml (150 pax at ₱24,300.00). Please share your Full Name to prepare your reservation.\n\nI've flagged your conversation for our Booking Coordinator to verify date availability and send your official invoice & 50% downpayment details shortly! 🤍 [HUMAN_HANDOVER_REQUIRED]"],
-        ];
-
-        foreach ($conv2Messages as $offset => $msgData) {
-            $msg = Message::create([
-                'conversation_id' => $conv2->id,
-                'role' => $msgData['role'],
-                'content' => $msgData['content'],
-            ]);
-            $msg->timestamps = false;
-            $timestamp = now()->subHours(2)->addMinutes($offset * 5);
-            $msg->forceFill(['created_at' => $timestamp, 'updated_at' => $timestamp])->saveQuietly();
-        }
+        // Clean up any legacy seeded demo conversations so only real customer threads appear
+        Conversation::whereIn('sender_psid', ['7948201948271645', 'IG_90284716253849'])->delete();
 
         $this->call(ReplyTemplateSeeder::class);
     }

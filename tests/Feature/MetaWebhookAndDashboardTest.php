@@ -285,7 +285,20 @@ class MetaWebhookAndDashboardTest extends TestCase
 
             $this->assertFalse(BotSetting::current()->fresh()->is_enabled);
 
-            $conversation = Conversation::first();
+            $conversation = Conversation::create([
+                'sender_psid' => 'PSID_TEST_MARIA',
+                'client_name' => 'Maria Santos',
+                'client_username' => 'maria.santos',
+                'platform' => 'messenger',
+                'is_paused_for_human' => false,
+            ]);
+            Conversation::create([
+                'sender_psid' => 'IG_TEST_CAMILLE',
+                'client_name' => 'Camille Reyes',
+                'client_username' => 'camille.reyes',
+                'platform' => 'instagram',
+                'is_paused_for_human' => true,
+            ]);
             $initialPaused = $conversation->is_paused_for_human;
 
             Http::fake([
@@ -659,11 +672,9 @@ REPLY;
         $conversation = Conversation::where('sender_psid', 'IG_CLIENT_999')->firstOrFail();
         $this->assertTrue($conversation->is_paused_for_human);
 
-        // Option B: Handover Protocol passes thread control to Instagram Inbox (1217981644879628)
-        Http::assertSent(function ($request) {
-            return $request->url() === 'https://graph.facebook.com/v21.0/me/pass_thread_control'
-                && data_get($request->data(), 'recipient.id') === 'IG_CLIENT_999'
-                && data_get($request->data(), 'target_app_id') === '1217981644879628';
+        // Label-only handover: must NOT call pass_thread_control (avoids locking thread behind Meta "Done")
+        Http::assertNotSent(function ($request) {
+            return str_contains($request->url(), 'pass_thread_control');
         });
 
         // Custom Label: Assigns the "Human Takeover" custom label to the user
@@ -673,7 +684,7 @@ REPLY;
                 && data_get($request->data(), 'user') === 'IG_CLIENT_999';
         });
 
-        // Verify resuming AI from ConversationMonitor calls take_thread_control and removes the label
+        // Verify resuming AI from ConversationMonitor removes the label without calling take_thread_control
         $admin = User::firstOrFail();
         Livewire::actingAs($admin)
             ->test(ConversationMonitor::class)
@@ -682,9 +693,8 @@ REPLY;
 
         $this->assertFalse($conversation->fresh()->is_paused_for_human);
 
-        Http::assertSent(function ($request) {
-            return $request->url() === 'https://graph.facebook.com/v21.0/me/take_thread_control'
-                && data_get($request->data(), 'recipient.id') === 'IG_CLIENT_999';
+        Http::assertNotSent(function ($request) {
+            return str_contains($request->url(), 'take_thread_control');
         });
 
         Http::assertSent(function ($request) {
@@ -831,5 +841,55 @@ REPLY;
                 && data_get($request->data(), 'recipient.id') === 'PSID_DELETE_ME'
                 && str_contains((string) data_get($request->data(), 'message.text'), 'permanently deleted');
         });
+    }
+
+    public function test_conversation_monitor_syncs_existing_threads_from_meta_inbox(): void
+    {
+        $admin = User::firstOrFail();
+
+        Http::fake([
+            'graph.facebook.com/v21.0/me?fields=id*' => Http::response([
+                'id' => 'PAGE_ASCENTS_1',
+            ], 200),
+            'graph.facebook.com/v21.0/me/conversations*' => Http::response([
+                'data' => [
+                    [
+                        'id' => 't_existing_1',
+                        'updated_time' => '2026-11-28T08:00:00+0000',
+                        'participants' => [
+                            'data' => [
+                                ['id' => 'PAGE_ASCENTS_1', 'name' => 'Ascents Fragrance Bar'],
+                                ['id' => 'PSID_EXISTING_CLIENT', 'name' => 'Neil Tester'],
+                            ],
+                        ],
+                        'messages' => [
+                            'data' => [
+                                [
+                                    'message' => 'Hello Neil! How can we help?',
+                                    'from' => ['id' => 'PAGE_ASCENTS_1', 'name' => 'Ascents Fragrance Bar'],
+                                    'created_time' => '2026-11-28T08:00:00+0000',
+                                ],
+                                [
+                                    'message' => 'Hi! Rates po?',
+                                    'from' => ['id' => 'PSID_EXISTING_CLIENT', 'name' => 'Neil Tester'],
+                                    'created_time' => '2026-11-28T07:59:00+0000',
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        Livewire::actingAs($admin)
+            ->test(ConversationMonitor::class)
+            ->call('syncFromMetaInbox')
+            ->assertSee('Synced 1 existing conversation(s) from Meta Business Suite Inbox.')
+            ->assertSee('Neil Tester');
+
+        $synced = Conversation::where('sender_psid', 'PSID_EXISTING_CLIENT')->first();
+        $this->assertNotNull($synced);
+        $this->assertSame('Neil Tester', $synced->client_name);
+        $this->assertEquals(2, $synced->messages()->count());
     }
 }

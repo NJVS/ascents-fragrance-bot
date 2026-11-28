@@ -10,10 +10,11 @@ use Throwable;
 class MetaHandoverService
 {
     /**
-     * Transfer thread control to Meta Business Suite Inbox (Handover Protocol)
-     * and attach the configured "Human Takeover" custom label when configured.
+     * Attach the configured "Human Takeover" custom label in Meta Business Suite
+     * without transferring thread control away from the bot app (so admins never
+     * have to click "Move to Done" to resume AI replies).
      *
-     * @return array{thread_passed: bool, label_applied: bool}
+     * @return array{label_applied: bool}
      */
     public function handOffToHumanInbox(
         string $senderPsid,
@@ -21,7 +22,6 @@ class MetaHandoverService
         string $reason = 'Human Takeover triggered by ascents AI'
     ): array {
         $result = [
-            'thread_passed' => false,
             'label_applied' => false,
         ];
 
@@ -31,40 +31,8 @@ class MetaHandoverService
         }
 
         $graphVersion = config('services.meta.graph_version', 'v21.0');
-        $targetAppId = $platform === 'instagram'
-            ? (string) config('services.meta.ig_inbox_app_id', '1217981644879628')
-            : (string) config('services.meta.fb_inbox_app_id', '263902037430900');
-
-        // 1. Option B: Pass thread control to native Meta Business Suite / Page / IG Inbox
-        try {
-            $passResponse = Http::withToken($pageAccessToken)
-                ->timeout(8)
-                ->post("https://graph.facebook.com/{$graphVersion}/me/pass_thread_control", [
-                    'recipient' => ['id' => $senderPsid],
-                    'target_app_id' => $targetAppId,
-                    'metadata' => $reason,
-                ]);
-
-            if ($passResponse->successful()) {
-                $result['thread_passed'] = true;
-            } else {
-                Log::warning('Meta Graph API pass_thread_control failed.', [
-                    'sender_psid' => $senderPsid,
-                    'platform' => $platform,
-                    'target_app_id' => $targetAppId,
-                    'status' => $passResponse->status(),
-                    'body' => $passResponse->body(),
-                ]);
-            }
-        } catch (Throwable $e) {
-            Log::warning('Exception during Meta pass_thread_control.', [
-                'sender_psid' => $senderPsid,
-                'message' => $e->getMessage(),
-            ]);
-        }
-
-        // 2. Also attach the "Human Takeover" custom label if configured
         $labelName = trim((string) config('services.meta.handover_label', 'Human Takeover'));
+
         if ($labelName !== '') {
             $labelId = $this->resolveCustomLabelId($labelName, $pageAccessToken, $graphVersion, true);
             if ($labelId !== null) {
@@ -76,17 +44,16 @@ class MetaHandoverService
     }
 
     /**
-     * Reclaim thread control back to the bot app and clear the "Human Takeover" custom label
+     * Remove the "Human Takeover" custom label in Meta Business Suite
      * when an admin resumes AI auto-replies from the dashboard.
      *
-     * @return array{thread_taken: bool, label_removed: bool}
+     * @return array{label_removed: bool}
      */
     public function resumeAiControl(
         string $senderPsid,
         string $reason = 'AI auto-responder resumed from admin dashboard'
     ): array {
         $result = [
-            'thread_taken' => false,
             'label_removed' => false,
         ];
 
@@ -96,32 +63,8 @@ class MetaHandoverService
         }
 
         $graphVersion = config('services.meta.graph_version', 'v21.0');
-
-        try {
-            $takeResponse = Http::withToken($pageAccessToken)
-                ->timeout(8)
-                ->post("https://graph.facebook.com/{$graphVersion}/me/take_thread_control", [
-                    'recipient' => ['id' => $senderPsid],
-                    'metadata' => $reason,
-                ]);
-
-            if ($takeResponse->successful()) {
-                $result['thread_taken'] = true;
-            } else {
-                Log::warning('Meta Graph API take_thread_control notice.', [
-                    'sender_psid' => $senderPsid,
-                    'status' => $takeResponse->status(),
-                    'body' => $takeResponse->body(),
-                ]);
-            }
-        } catch (Throwable $e) {
-            Log::warning('Exception during Meta take_thread_control.', [
-                'sender_psid' => $senderPsid,
-                'message' => $e->getMessage(),
-            ]);
-        }
-
         $labelName = trim((string) config('services.meta.handover_label', 'Human Takeover'));
+
         if ($labelName !== '') {
             $labelId = $this->resolveCustomLabelId($labelName, $pageAccessToken, $graphVersion, false);
             if ($labelId !== null) {

@@ -1,19 +1,49 @@
 <section wire:poll.10s aria-labelledby="threads-heading" class="bg-white rounded-2xl border border-stone-200/80 shadow-sm overflow-hidden flex flex-col">
     <!-- Header & Search Filters -->
     <div class="px-6 py-4 border-b border-stone-100 bg-stone-50/50 space-y-3">
-        <div class="flex items-center justify-between">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
                 <h2 id="threads-heading" class="text-sm font-semibold text-stone-900 uppercase tracking-wider">
                     Active Customer Threads
                 </h2>
                 <p class="text-xs text-stone-500 mt-0.5">
-                    Click any customer message to open the thread and details modal. Toggle Human Takeover to reply manually per client.
+                    Click any customer message to open the thread and details modal. Toggle Human Takeover to apply/remove your Meta label.
                 </p>
             </div>
-            <span class="inline-flex items-center gap-1.5 rounded-full bg-stone-100 px-2.5 py-1 text-xs font-medium text-stone-700 shrink-0">
-                {{ $conversations->count() }} {{ Str::plural('Thread', $conversations->count()) }}
-            </span>
+            <div class="flex items-center gap-2 shrink-0">
+                <button
+                    type="button"
+                    wire:click="syncFromMetaInbox"
+                    wire:loading.attr="disabled"
+                    wire:target="syncFromMetaInbox"
+                    class="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 disabled:opacity-60 px-3 py-1.5 text-xs font-semibold text-stone-700 transition cursor-pointer"
+                >
+                    <svg aria-hidden="true" wire:loading.remove wire:target="syncFromMetaInbox" class="w-3.5 h-3.5 text-stone-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
+                    </svg>
+                    <progress wire:loading wire:target="syncFromMetaInbox" aria-label="Syncing Meta Business Suite inbox" class="loading-spinner text-stone-600"></progress>
+                    <span wire:loading.remove wire:target="syncFromMetaInbox">Sync Meta Inbox</span>
+                    <span wire:loading wire:target="syncFromMetaInbox">Syncing...</span>
+                </button>
+                <span class="inline-flex items-center gap-1.5 rounded-full bg-stone-100 px-2.5 py-1 text-xs font-medium text-stone-700">
+                    {{ $conversations->count() }} {{ Str::plural('Thread', $conversations->count()) }}
+                </span>
+            </div>
         </div>
+
+        @if($inboxSyncNotice)
+            <div role="status" aria-live="polite" class="flex items-center justify-between gap-2 rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2 text-xs font-medium text-amber-900">
+                <span>{{ $inboxSyncNotice }}</span>
+                <button
+                    type="button"
+                    wire:click="$set('inboxSyncNotice', null)"
+                    aria-label="Dismiss sync notice"
+                    class="text-amber-700 hover:text-amber-900 px-1 cursor-pointer"
+                >
+                    &times;
+                </button>
+            </div>
+        @endif
 
         <search class="flex flex-col sm:flex-row gap-2">
             <label for="client-search" class="visually-hidden">Search conversations by client name or username</label>
