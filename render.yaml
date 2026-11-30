@@ -50,6 +50,8 @@ services:
         value: "263902037430900"
       - key: META_IG_INBOX_APP_ID
         value: "1217981644879628"
+      - key: FACEBOOK_LOGIN_ENABLED
+        value: "false"
       - key: ADMIN_NAME
         value: "Neil (Owner)"
       - key: ADMIN_EMAIL

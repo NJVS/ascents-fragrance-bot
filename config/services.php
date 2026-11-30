@@ -53,6 +53,7 @@ return [
     ],
 
     'facebook' => [
+        'login_enabled' => filter_var(env('FACEBOOK_LOGIN_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
         'client_id' => env('META_APP_ID'),
         'client_secret' => env('META_APP_SECRET'),
         'redirect' => rtrim((string) env('APP_URL', 'http://localhost'), '/').'/auth/facebook/callback',

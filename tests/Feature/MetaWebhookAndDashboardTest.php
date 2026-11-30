@@ -242,6 +242,9 @@ class MetaWebhookAndDashboardTest extends TestCase
             $this->get('/dashboard')->assertRedirect('/login');
             $this->get('/team')->assertRedirect('/login');
             $this->get('/register')->assertStatus(404);
+            $this->get('/login')
+                ->assertStatus(200)
+                ->assertDontSee('Continue with Facebook');
 
             $this->get('/privacy-policy')
                 ->assertStatus(200)
