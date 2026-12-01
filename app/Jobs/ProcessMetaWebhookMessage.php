@@ -23,10 +23,14 @@ class ProcessMetaWebhookMessage implements ShouldQueue
 
     public int $timeout = 60;
 
+    /**
+     * @param  array<int, array{url: string, name: string}>  $attachments
+     */
     public function __construct(
         public string $senderPsid,
         public string $incomingText,
         public string $platform = 'messenger',
+        public array $attachments = [],
     ) {}
 
     public function handle(MetaHandoverService $handoverService): void
@@ -35,7 +39,7 @@ class ProcessMetaWebhookMessage implements ShouldQueue
         $graphVersion = (string) config('services.meta.graph_version', 'v21.0');
 
         // Honor "DELETE MY DATA" requests immediately regardless of kill-switch or human pause
-        if (strcasecmp(trim($this->incomingText), 'DELETE MY DATA') === 0) {
+        if ($this->incomingText !== '' && strcasecmp(trim($this->incomingText), 'DELETE MY DATA') === 0) {
             $this->handleDataDeletionRequest($pageAccessToken, $graphVersion);
 
             return;
@@ -51,18 +55,19 @@ class ProcessMetaWebhookMessage implements ShouldQueue
             ]
         );
 
-        // Check global kill-switch and per-conversation human takeover pause
-        if (! $settings->is_enabled || $conversation->is_paused_for_human) {
-            return;
-        }
-
-        // Save the incoming user message
+        // Always save the incoming user message so the live dashboard stays updated in realtime
         $conversation->messages()->create([
             'role' => 'user',
             'content' => $this->incomingText,
+            'attachments' => ! empty($this->attachments) ? $this->attachments : null,
         ]);
 
         $conversation->touch();
+
+        // Check global kill-switch, per-conversation human takeover pause, or image-only message
+        if (! $settings->is_enabled || $conversation->is_paused_for_human || $this->incomingText === '') {
+            return;
+        }
 
         // Resolve customer profile (first_name, full name, username) from Meta Graph API (cached 24h)
         $profile = $this->resolveCustomerProfile($this->senderPsid, $this->platform);
@@ -79,8 +84,9 @@ class ProcessMetaWebhookMessage implements ShouldQueue
             $conversation->update($profileUpdates);
         }
 
-        // Fetch the last 10 messages in chronological order for multi-turn Gemini context
+        // Fetch the last 10 text messages in chronological order for multi-turn Gemini context
         $contents = $conversation->messages()
+            ->where('content', '!=', '')
             ->latest('id')
             ->take(10)
             ->get()
@@ -228,6 +234,13 @@ class ProcessMetaWebhookMessage implements ShouldQueue
                 'status' => $metaResponse->status(),
                 'body' => $metaResponse->body(),
             ]);
+
+            return;
+        }
+
+        $sentMid = trim((string) data_get($metaResponse->json(), 'message_id', ''));
+        if ($sentMid !== '') {
+            Cache::put("meta_bot_sent_mid:{$sentMid}", true, now()->addMinutes(15));
         }
     }
 
@@ -259,6 +272,11 @@ class ProcessMetaWebhookMessage implements ShouldQueue
                         ]);
 
                     if ($response->successful()) {
+                        $sentMid = trim((string) data_get($response->json(), 'message_id', ''));
+                        if ($sentMid !== '') {
+                            Cache::put("meta_bot_sent_mid:{$sentMid}", true, now()->addMinutes(15));
+                        }
+
                         continue;
                     }
                 }
@@ -280,6 +298,11 @@ class ProcessMetaWebhookMessage implements ShouldQueue
                     ]);
 
                 if ($uploadResponse->successful()) {
+                    $sentMid = trim((string) data_get($uploadResponse->json(), 'message_id', ''));
+                    if ($sentMid !== '') {
+                        Cache::put("meta_bot_sent_mid:{$sentMid}", true, now()->addMinutes(15));
+                    }
+
                     $attachmentId = data_get($uploadResponse->json(), 'attachment_id');
                     if (! empty($attachmentId)) {
                         Cache::put("meta_package_attachment_id:{$filename}", $attachmentId, now()->addDays(7));

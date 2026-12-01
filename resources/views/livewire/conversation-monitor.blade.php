@@ -1,4 +1,4 @@
-<section wire:poll.10s aria-labelledby="threads-heading" class="bg-white rounded-2xl border border-stone-200/80 shadow-sm overflow-hidden flex flex-col">
+<section wire:poll.5s.visible aria-labelledby="threads-heading" class="bg-white rounded-2xl border border-stone-200/80 shadow-sm overflow-hidden flex flex-col">
     <!-- Header & Search Filters -->
     <div class="px-6 py-4 border-b border-stone-100 bg-stone-50/50 space-y-3">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -11,6 +11,10 @@
                 </p>
             </div>
             <div class="flex items-center gap-2 shrink-0">
+                <span class="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700" title="Auto-refreshes every 5 seconds while this tab is active">
+                    <span class="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse motion-reduce:animate-none"></span>
+                    Live
+                </span>
                 <button
                     type="button"
                     wire:click="syncFromMetaInbox"
@@ -26,7 +30,7 @@
                     <span wire:loading wire:target="syncFromMetaInbox">Syncing...</span>
                 </button>
                 <span class="inline-flex items-center gap-1.5 rounded-full bg-stone-100 px-2.5 py-1 text-xs font-medium text-stone-700">
-                    {{ $conversations->count() }} {{ Str::plural('Thread', $conversations->count()) }}
+                    {{ $conversations->total() }} {{ Str::plural('Thread', $conversations->total()) }}
                 </span>
             </div>
         </div>
@@ -58,6 +62,19 @@
                 placeholder="Search by client name or username..."
                 class="flex-1 rounded-xl border border-stone-300 bg-white px-3.5 py-1.5 text-base sm:text-xs text-stone-800 placeholder-stone-400 focus:border-amber-600 focus:outline-none focus:ring-1 focus:ring-amber-600"
             />
+            @if(trim($search) !== '')
+                <button
+                    type="button"
+                    wire:click="searchMetaInbox"
+                    wire:loading.attr="disabled"
+                    wire:target="searchMetaInbox"
+                    class="inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 disabled:opacity-60 px-3 py-1.5 text-xs font-semibold text-amber-900 transition cursor-pointer shrink-0"
+                >
+                    <progress wire:loading wire:target="searchMetaInbox" aria-label="Searching Meta Inbox" class="loading-spinner text-amber-700"></progress>
+                    <span wire:loading.remove wire:target="searchMetaInbox">Search All Meta</span>
+                    <span wire:loading wire:target="searchMetaInbox">Searching...</span>
+                </button>
+            @endif
             <div role="group" aria-label="Filter thread status" class="inline-flex rounded-xl bg-stone-100 p-1 text-xs">
                 <button
                     type="button"
@@ -153,7 +170,11 @@
                             <p class="mt-1.5 text-xs text-stone-600 line-clamp-2">
                                 @if($lastMessage)
                                     <span class="font-semibold text-stone-800">{{ $lastMessage->role === 'model' ? 'AI:' : $displayName.':' }}</span>
-                                    {{ $lastMessage->content }}
+                                    @if(trim((string) $lastMessage->content) !== '')
+                                        {{ $lastMessage->content }}
+                                    @elseif(! empty($lastMessage->attachments))
+                                        Sent {{ count($lastMessage->attachments) }} {{ Str::plural('photo', count($lastMessage->attachments)) }}
+                                    @endif
                                 @else
                                     <span class="italic text-stone-400">No messages recorded yet.</span>
                                 @endif
@@ -190,14 +211,66 @@
                 </div>
             </div>
         @empty
-            <div class="p-10 text-center">
+            <div class="p-10 text-center space-y-2.5">
                 <p class="text-sm font-medium text-stone-700">No matching conversations found</p>
-                <p class="text-xs text-stone-500 mt-1">
-                    Try clearing your search filter, or wait for incoming Meta webhook messages at <code class="font-mono text-stone-700">POST /api/webhook/meta</code>.
+                <p class="text-xs text-stone-500">
+                    @if(trim($search) !== '')
+                        Not in the loaded threads yet? Search directly across all Meta Business Suite conversations.
+                    @else
+                        Click <strong>Sync Meta Inbox</strong> to load the latest 10 threads, or wait for incoming Meta webhook messages.
+                    @endif
                 </p>
+                @if(trim($search) !== '')
+                    <button
+                        type="button"
+                        wire:click="searchMetaInbox"
+                        wire:loading.attr="disabled"
+                        wire:target="searchMetaInbox"
+                        class="inline-flex items-center gap-1.5 rounded-xl bg-stone-900 hover:bg-stone-800 disabled:opacity-60 px-4 py-2 text-xs font-semibold text-white transition cursor-pointer"
+                    >
+                        <progress wire:loading wire:target="searchMetaInbox" aria-label="Searching Meta Inbox" class="loading-spinner text-amber-400"></progress>
+                        <span wire:loading.remove wire:target="searchMetaInbox">Search All Meta Inbox for "{{ trim($search) }}"</span>
+                        <span wire:loading wire:target="searchMetaInbox">Searching Meta Inbox...</span>
+                    </button>
+                @endif
             </div>
         @endforelse
     </div>
+
+    @if($conversations->hasPages() || ($metaNextPageUrl && trim($search) === ''))
+        <nav aria-label="Customer threads pagination" class="px-6 py-3 border-t border-stone-100 bg-stone-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-stone-600">
+            <span>
+                Showing <strong class="font-semibold text-stone-900">{{ $conversations->firstItem() ?? 0 }}–{{ $conversations->lastItem() ?? 0 }}</strong>
+                of <strong class="font-semibold text-stone-900">{{ $conversations->total() }}</strong> loaded threads
+            </span>
+
+            <div class="inline-flex items-center gap-2">
+                <button
+                    type="button"
+                    wire:click="previousPage"
+                    @disabled($conversations->onFirstPage())
+                    class="rounded-lg border border-stone-300 bg-white hover:bg-stone-50 disabled:opacity-45 disabled:cursor-not-allowed px-3 py-1.5 text-xs font-semibold text-stone-700 transition cursor-pointer"
+                >
+                    Previous
+                </button>
+                <span class="px-2 text-[11px] font-medium text-stone-500">
+                    Page {{ $conversations->currentPage() }} of {{ $conversations->lastPage() }}
+                </span>
+                <button
+                    type="button"
+                    wire:click="goToNextPage"
+                    wire:loading.attr="disabled"
+                    wire:target="goToNextPage"
+                    @disabled(! $conversations->hasMorePages() && (! $metaNextPageUrl || trim($search) !== ''))
+                    class="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 disabled:opacity-45 disabled:cursor-not-allowed px-3 py-1.5 text-xs font-semibold text-stone-700 transition cursor-pointer"
+                >
+                    <progress wire:loading wire:target="goToNextPage" aria-label="Loading next 10 threads" class="loading-spinner text-stone-600"></progress>
+                    <span wire:loading.remove wire:target="goToNextPage">{{ ! $conversations->hasMorePages() && $metaNextPageUrl && trim($search) === '' ? 'Load Next 10' : 'Next' }}</span>
+                    <span wire:loading wire:target="goToNextPage">Loading...</span>
+                </button>
+            </div>
+        </nav>
+    @endif
 
     <!-- Native <dialog> Modal with Thread & Details Tabs -->
     <dialog
@@ -219,7 +292,11 @@
                     ->take(2)
                     ->implode('');
             @endphp
-            <div class="bg-white rounded-2xl border border-stone-200 shadow-2xl w-full overflow-hidden flex flex-col max-h-[85dvh]">
+            <div
+                wire:key="thread-loader-{{ $selectedConversation->id }}"
+                wire:init="loadSelectedThread"
+                class="bg-white rounded-2xl border border-stone-200 shadow-2xl w-full overflow-hidden flex flex-col max-h-[85dvh]"
+            >
                 <!-- Modal Header -->
                 <div class="px-6 py-4 border-b border-stone-200 bg-stone-50 flex items-center justify-between gap-4 shrink-0">
                     <div class="flex items-center gap-3.5 min-w-0">
@@ -263,6 +340,22 @@
                     >
                         &times;
                     </button>
+                </div>
+
+                @if($threadSyncNotice)
+                    <div role="status" class="px-6 py-2 bg-amber-50 border-b border-amber-200/80 text-xs font-medium text-amber-800 flex items-center justify-between gap-2 shrink-0">
+                        <span>{{ $threadSyncNotice }}</span>
+                        <button type="button" wire:click="$set('threadSyncNotice', null)" aria-label="Dismiss thread notice" class="text-amber-700 hover:text-amber-900 cursor-pointer">&times;</button>
+                    </div>
+                @endif
+
+                <div
+                    wire:loading.flex
+                    wire:target="loadSelectedThread"
+                    class="px-6 py-2 bg-stone-100/90 border-b border-stone-200 text-xs font-medium text-stone-600 items-center gap-2 shrink-0"
+                >
+                    <progress aria-label="Loading thread messages" class="loading-spinner text-amber-600"></progress>
+                    <span>Loading latest messages from Meta...</span>
                 </div>
 
                 <!-- Modal Tabs: Thread & Details -->
@@ -310,19 +403,32 @@
                 >
                     <div class="p-6 space-y-3">
                         @forelse($selectedConversation->messages as $msg)
+                            @php $msgAttachments = is_array($msg->attachments) ? $msg->attachments : []; @endphp
                             @if($msg->role === 'user')
-                                <div class="flex justify-start">
-                                    <div class="max-w-[85%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed shadow-2xs bg-white border border-stone-200 text-stone-800 rounded-bl-xs">
-                                        <div class="flex items-center justify-between gap-4 mb-1 text-[10px] text-stone-400">
-                                            <span class="font-semibold uppercase">{{ $modalDisplayName }}</span>
-                                            <span>{{ $msg->created_at?->format('M d, h:i A') }}</span>
+                                <div class="flex flex-col items-start gap-1.5">
+                                    @if(trim((string) $msg->content) !== '')
+                                        <div class="max-w-[85%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed shadow-2xs bg-white border border-stone-200 text-stone-800 rounded-bl-xs">
+                                            <div class="flex items-center justify-between gap-4 mb-1 text-[10px] text-stone-400">
+                                                <span class="font-semibold uppercase">{{ $modalDisplayName }}</span>
+                                                <span>{{ $msg->created_at?->format('M d, h:i A') }}</span>
+                                            </div>
+                                            <div class="whitespace-pre-line">{{ $msg->content }}</div>
                                         </div>
-                                        <div class="whitespace-pre-line">{{ $msg->content }}</div>
-                                    </div>
+                                    @endif
+                                    @if(! empty($msgAttachments))
+                                        <div class="max-w-[85%] rounded-2xl border border-stone-200 bg-white p-2 shadow-2xs grid {{ count($msgAttachments) === 1 ? 'grid-cols-1' : (count($msgAttachments) === 2 ? 'grid-cols-2' : 'grid-cols-3') }} gap-1.5">
+                                            @foreach($msgAttachments as $att)
+                                                <a href="{{ $att['url'] }}" target="_blank" rel="noopener" class="group block rounded-xl overflow-hidden border border-stone-200 bg-stone-50">
+                                                    <img src="{{ $att['url'] }}" alt="{{ $att['name'] ?: 'Customer attachment' }}" loading="lazy" class="w-full {{ count($msgAttachments) === 1 ? 'max-h-60' : 'h-28' }} object-cover group-hover:scale-[1.02] motion-reduce:transform-none transition duration-200" />
+                                                    <span class="visually-hidden">{{ $att['name'] ?: 'Customer attachment' }} (opens in new tab)</span>
+                                                </a>
+                                            @endforeach
+                                        </div>
+                                    @endif
                                 </div>
                             @else
                                 @php
-                                    $msgSegments = \App\Models\ReplyTemplate::parseReplySegments($msg->content);
+                                    $msgSegments = \App\Models\ReplyTemplate::parseReplySegments((string) $msg->content);
                                     $singleImageMap = \App\Models\ReplyTemplate::singleImageAssetMap();
                                 @endphp
                                 @foreach($msgSegments as $seg)
@@ -350,6 +456,18 @@
                                         </div>
                                     @endif
                                 @endforeach
+                                @if(! empty($msgAttachments))
+                                    <div class="flex justify-end">
+                                        <div class="max-w-[85%] rounded-2xl border border-stone-200 bg-white p-2 shadow-2xs grid {{ count($msgAttachments) === 1 ? 'grid-cols-1' : (count($msgAttachments) === 2 ? 'grid-cols-2' : 'grid-cols-3') }} gap-1.5">
+                                            @foreach($msgAttachments as $att)
+                                                <a href="{{ $att['url'] }}" target="_blank" rel="noopener" class="group block rounded-xl overflow-hidden border border-stone-200 bg-stone-50">
+                                                    <img src="{{ $att['url'] }}" alt="{{ $att['name'] ?: 'Sent image attachment' }}" loading="lazy" class="w-full {{ count($msgAttachments) === 1 ? 'max-h-60' : 'h-28' }} object-cover group-hover:scale-[1.02] motion-reduce:transform-none transition duration-200" />
+                                                    <span class="visually-hidden">{{ $att['name'] ?: 'Sent image attachment' }} (opens in new tab)</span>
+                                                </a>
+                                            @endforeach
+                                        </div>
+                                    </div>
+                                @endif
                             @endif
                         @empty
                             <p class="text-xs text-stone-500 text-center py-8">No messages recorded in this conversation yet.</p>

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Jobs\ProcessMetaWebhookMessage;
+use App\Models\Conversation;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Cache;
@@ -65,30 +66,42 @@ class MetaWebhookController extends Controller
                         continue;
                     }
 
-                    // Ignore delivery receipts, read receipts, or echo messages
-                    if (
-                        isset($messaging['delivery']) ||
-                        isset($messaging['read']) ||
-                        ! empty($messaging['message']['is_echo']) ||
-                        empty($messaging['message']['text'])
-                    ) {
+                    // Ignore delivery receipts and read receipts
+                    if (isset($messaging['delivery']) || isset($messaging['read'])) {
                         continue;
                     }
 
-                    $senderPsid = (string) ($messaging['sender']['id'] ?? '');
-                    $incomingText = trim((string) $messaging['message']['text']);
+                    $messagePayload = $messaging['message'] ?? null;
+                    if (! is_array($messagePayload)) {
+                        continue;
+                    }
 
-                    if ($senderPsid === '' || $incomingText === '') {
+                    $incomingText = trim((string) ($messagePayload['text'] ?? ''));
+                    $attachments = $this->extractImageAttachments($messagePayload);
+
+                    if ($incomingText === '' && empty($attachments)) {
                         continue;
                     }
 
                     // Deduplicate Meta webhook retries by message.mid
-                    $mid = trim((string) ($messaging['message']['mid'] ?? ''));
+                    $mid = trim((string) ($messagePayload['mid'] ?? ''));
                     if ($mid !== '' && ! Cache::add("meta_webhook_mid:{$mid}", true, now()->addHours(24))) {
                         continue;
                     }
 
-                    ProcessMetaWebhookMessage::dispatch($senderPsid, $incomingText, $platform);
+                    // Record live Business Suite / Page echo messages without triggering Gemini
+                    if (! empty($messagePayload['is_echo'])) {
+                        $this->recordEchoMessage($messaging, $messagePayload, $incomingText, $attachments, $mid, $platform);
+
+                        continue;
+                    }
+
+                    $senderPsid = trim((string) ($messaging['sender']['id'] ?? ''));
+                    if ($senderPsid === '') {
+                        continue;
+                    }
+
+                    ProcessMetaWebhookMessage::dispatch($senderPsid, $incomingText, $platform, $attachments);
                 }
             }
         } catch (Throwable $e) {
@@ -99,6 +112,90 @@ class MetaWebhookController extends Controller
 
         return response('EVENT_RECEIVED', 200)
             ->header('Content-Type', 'text/plain');
+    }
+
+    /**
+     * Save a live Page echo (e.g. manual human reply or image sent from Meta Business Suite)
+     * into the customer's thread without triggering an AI reply.
+     *
+     * @param  array<int, array{url: string, name: string}>  $attachments
+     */
+    protected function recordEchoMessage(
+        array $messaging,
+        array $messagePayload,
+        string $text,
+        array $attachments,
+        string $mid,
+        string $platform
+    ): void {
+        $recipientPsid = trim((string) ($messaging['recipient']['id'] ?? ''));
+        if ($recipientPsid === '') {
+            return;
+        }
+
+        // Skip echoes for messages sent by our own bot (already recorded in ProcessMetaWebhookMessage)
+        if ($mid !== '' && Cache::has("meta_bot_sent_mid:{$mid}")) {
+            return;
+        }
+
+        $configuredAppId = trim((string) config('services.meta.app_id', ''));
+        $echoAppId = trim((string) ($messagePayload['app_id'] ?? ''));
+        if ($configuredAppId !== '' && $echoAppId !== '' && $configuredAppId === $echoAppId) {
+            return;
+        }
+
+        $conversation = Conversation::firstOrCreate(
+            ['sender_psid' => $recipientPsid],
+            [
+                'platform' => $platform,
+                'is_paused_for_human' => false,
+            ]
+        );
+
+        $conversation->messages()->create([
+            'role' => 'model',
+            'content' => $text,
+            'attachments' => ! empty($attachments) ? $attachments : null,
+        ]);
+
+        $conversation->touch();
+    }
+
+    /**
+     * Extract image attachments from a Meta Webhook message payload.
+     *
+     * @return array<int, array{url: string, name: string}>
+     */
+    protected function extractImageAttachments(array $messagePayload): array
+    {
+        $items = $messagePayload['attachments'] ?? [];
+        if (! is_array($items) || empty($items)) {
+            return [];
+        }
+
+        $images = [];
+
+        foreach ($items as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+
+            if (mb_strtolower((string) ($item['type'] ?? '')) !== 'image') {
+                continue;
+            }
+
+            $url = trim((string) data_get($item, 'payload.url', ''));
+            if ($url === '' || ! str_starts_with($url, 'http')) {
+                continue;
+            }
+
+            $images[] = [
+                'url' => $url,
+                'name' => 'Image',
+            ];
+        }
+
+        return $images;
     }
 
     /**

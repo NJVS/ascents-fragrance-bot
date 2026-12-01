@@ -232,7 +232,9 @@ class MetaWebhookAndDashboardTest extends TestCase
             ],
             ])->assertStatus(200);
 
-            $this->assertEquals(0, $pausedConv->messages()->count());
+            $this->assertEquals(1, $pausedConv->messages()->count());
+            $this->assertSame('user', $pausedConv->messages()->first()->role);
+            $this->assertSame('Are you there?', $pausedConv->messages()->first()->content);
             Http::assertNothingSent();
         }
 
@@ -848,17 +850,41 @@ REPLY;
 
     public function test_conversation_monitor_syncs_existing_threads_from_meta_inbox(): void
     {
+        Cache::forget('meta_connected_page_id');
         $admin = User::firstOrFail();
+
+        $page1Threads = [];
+        for ($i = 1; $i <= 10; $i++) {
+            $page1Threads[] = [
+                'id' => "t_page1_{$i}",
+                'updated_time' => sprintf('2026-11-28T08:%02d:00+0000', 50 - $i),
+                'participants' => [
+                    'data' => [
+                        ['id' => 'PAGE_ASCENTS_1', 'name' => 'Ascents Fragrance Bar'],
+                        ['id' => "PSID_CLIENT_{$i}", 'name' => "Client {$i}"],
+                    ],
+                ],
+                'messages' => [
+                    'data' => [
+                        [
+                            'message' => "Inquiry {$i}",
+                            'from' => ['id' => "PSID_CLIENT_{$i}", 'name' => "Client {$i}"],
+                            'created_time' => sprintf('2026-11-28T08:%02d:00+0000', 50 - $i),
+                        ],
+                    ],
+                ],
+            ];
+        }
 
         Http::fake([
             'graph.facebook.com/v21.0/me?fields=id*' => Http::response([
                 'id' => 'PAGE_ASCENTS_1',
             ], 200),
-            'graph.facebook.com/v21.0/me/conversations*' => Http::response([
+            'graph.facebook.com/v21.0/me/conversations*after=CURSOR_PAGE_2*' => Http::response([
                 'data' => [
                     [
-                        'id' => 't_existing_1',
-                        'updated_time' => '2026-11-28T08:00:00+0000',
+                        'id' => 't_page2_neil',
+                        'updated_time' => '2026-11-28T07:00:00+0000',
                         'participants' => [
                             'data' => [
                                 ['id' => 'PAGE_ASCENTS_1', 'name' => 'Ascents Fragrance Bar'],
@@ -868,14 +894,247 @@ REPLY;
                         'messages' => [
                             'data' => [
                                 [
+                                    'message' => '',
+                                    'from' => ['id' => 'PAGE_ASCENTS_1', 'name' => 'Ascents Fragrance Bar'],
+                                    'attachments' => [
+                                        'data' => [
+                                            ['name' => 'perfume-bar.jpg', 'mime_type' => 'image/jpeg', 'image_data' => ['url' => 'https://cdn.example.test/perfume-bar.jpg']],
+                                            ['name' => 'home-spray.jpg', 'mime_type' => 'image/jpeg', 'image_data' => ['url' => 'https://cdn.example.test/home-spray.jpg']],
+                                        ],
+                                    ],
+                                    'created_time' => '2026-11-28T07:03:00+0000',
+                                ],
+                                [
+                                    'message' => "Hi! ✨ thank you for your message! Can we please ask for the following details so we can assist you better:\nType of event: Debut\nNo. of pax: 150",
+                                    'from' => ['id' => 'PSID_EXISTING_CLIENT', 'name' => 'Neil Tester'],
+                                    'created_time' => '2026-11-28T07:02:00+0000',
+                                ],
+                                [
+                                    'message' => 'Hi! ✨ thank you for your message! Can we please ask for the following details so we can assist you better:',
+                                    'to' => ['data' => [['id' => 'PSID_EXISTING_CLIENT', 'name' => 'Neil Tester']]],
+                                    'created_time' => '2026-11-28T07:01:00+0000',
+                                ],
+                                [
                                     'message' => 'Hello Neil! How can we help?',
                                     'from' => ['id' => 'PAGE_ASCENTS_1', 'name' => 'Ascents Fragrance Bar'],
-                                    'created_time' => '2026-11-28T08:00:00+0000',
+                                    'created_time' => '2026-11-28T07:00:00+0000',
                                 ],
                                 [
                                     'message' => 'Hi! Rates po?',
                                     'from' => ['id' => 'PSID_EXISTING_CLIENT', 'name' => 'Neil Tester'],
-                                    'created_time' => '2026-11-28T07:59:00+0000',
+                                    'created_time' => '2026-11-28T06:59:00+0000',
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ], 200),
+            'graph.facebook.com/v21.0/me/conversations*limit=100*' => Http::response([
+                'data' => [
+                    [
+                        'id' => 't_older_target',
+                        'updated_time' => '2026-11-20T07:00:00+0000',
+                        'participants' => [
+                            'data' => [
+                                ['id' => 'PAGE_ASCENTS_1', 'name' => 'Ascents Fragrance Bar'],
+                                ['id' => 'PSID_OLDER_VIP', 'name' => 'Blossom VIP'],
+                            ],
+                        ],
+                    ],
+                ],
+            ], 200),
+            'graph.facebook.com/v21.0/t_older_target*' => Http::response([
+                'messages' => [
+                    'data' => [
+                        [
+                            'message' => 'Following up on our 200 pax package!',
+                            'from' => ['id' => 'PSID_OLDER_VIP', 'name' => 'Blossom VIP'],
+                            'created_time' => '2026-11-20T07:00:00+0000',
+                        ],
+                    ],
+                ],
+            ], 200),
+            'graph.facebook.com/v21.0/me/conversations*' => Http::response([
+                'data' => $page1Threads,
+                'paging' => [
+                    'next' => 'https://graph.facebook.com/v21.0/me/conversations?after=CURSOR_PAGE_2',
+                ],
+            ], 200),
+        ]);
+
+        Livewire::actingAs($admin)
+            ->test(ConversationMonitor::class)
+            // Initial Sync loads ONLY 10 chats (1 fast request)
+            ->call('syncFromMetaInbox')
+            ->assertSee('Loaded latest 10 conversation(s). Click Next to load 10 more.')
+            ->assertViewHas('conversations', fn ($paginator) => $paginator->count() === 10 && $paginator->total() === 10)
+            ->assertDontSee('Neil Tester')
+            // Clicking Next lazily loads the next batch from Meta
+            ->call('goToNextPage')
+            ->assertSee('Neil Tester')
+            ->assertViewHas('conversations', fn ($paginator) => $paginator->total() === 11)
+            // Searching across ALL Meta Inbox finds an older client not in the first 20
+            ->set('search', 'blossom')
+            ->call('searchMetaInbox')
+            ->assertSee('Blossom VIP');
+
+        $synced = Conversation::where('sender_psid', 'PSID_EXISTING_CLIENT')->first();
+        $this->assertNotNull($synced);
+        $this->assertSame('Neil Tester', $synced->client_name);
+        $this->assertEquals(5, $synced->messages()->count());
+        $ordered = $synced->messages()->oldest('id')->get();
+        $this->assertSame('user', $ordered[0]->role);
+        $this->assertSame('model', $ordered[1]->role);
+        $this->assertSame('model', $ordered[2]->role);
+        $this->assertSame('user', $ordered[3]->role);
+        $this->assertSame('model', $ordered[4]->role);
+        $this->assertCount(2, $ordered[4]->attachments);
+        $this->assertSame('https://cdn.example.test/perfume-bar.jpg', $ordered[4]->attachments[0]['url']);
+
+        $olderVip = Conversation::where('sender_psid', 'PSID_OLDER_VIP')->first();
+        $this->assertNotNull($olderVip);
+        $this->assertEquals(1, $olderVip->messages()->count());
+    }
+
+    public function test_meta_webhook_records_live_business_suite_echoes_and_customer_images_without_duplicating_bot_replies(): void
+    {
+        Http::fake();
+        Cache::put('meta_bot_sent_mid:m_bot_already_saved', true, now()->addMinutes(10));
+
+        $this->postSignedMetaWebhook([
+            'object' => 'page',
+            'entry' => [
+                [
+                    'messaging' => [
+                        // 1. Human reply + package photo sent from Meta Business Suite (echo)
+                        [
+                            'sender' => ['id' => 'PAGE_ASCENTS_1'],
+                            'recipient' => ['id' => 'PSID_LIVE_1'],
+                            'message' => [
+                                'is_echo' => true,
+                                'mid' => 'm_human_echo_1',
+                                'text' => 'Hi! Here are our package posters.',
+                                'attachments' => [
+                                    [
+                                        'type' => 'image',
+                                        'payload' => ['url' => 'https://cdn.example.test/live-poster.jpg'],
+                                    ],
+                                ],
+                            ],
+                        ],
+                        // 2. Bot-sent echo that should be ignored because mid is cached
+                        [
+                            'sender' => ['id' => 'PAGE_ASCENTS_1'],
+                            'recipient' => ['id' => 'PSID_LIVE_1'],
+                            'message' => [
+                                'is_echo' => true,
+                                'mid' => 'm_bot_already_saved',
+                                'text' => 'Duplicate bot reply should be ignored',
+                            ],
+                        ],
+                        // 3. Customer image-only reply (no text) -> saved in realtime, no Gemini call
+                        [
+                            'sender' => ['id' => 'PSID_LIVE_1'],
+                            'recipient' => ['id' => 'PAGE_ASCENTS_1'],
+                            'message' => [
+                                'mid' => 'm_client_photo_1',
+                                'attachments' => [
+                                    [
+                                        'type' => 'image',
+                                        'payload' => ['url' => 'https://cdn.example.test/client-peg.jpg'],
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ])->assertStatus(200);
+
+        $conversation = Conversation::where('sender_psid', 'PSID_LIVE_1')->first();
+        $this->assertNotNull($conversation);
+
+        $messages = $conversation->messages()->oldest('id')->get();
+        $this->assertCount(2, $messages);
+
+        $this->assertSame('model', $messages[0]->role);
+        $this->assertSame('Hi! Here are our package posters.', $messages[0]->content);
+        $this->assertSame('https://cdn.example.test/live-poster.jpg', $messages[0]->attachments[0]['url']);
+
+        $this->assertSame('user', $messages[1]->role);
+        $this->assertSame('', $messages[1]->content);
+        $this->assertSame('https://cdn.example.test/client-peg.jpg', $messages[1]->attachments[0]['url']);
+
+        Http::assertNothingSent();
+    }
+
+    public function test_lazy_load_selected_thread_fixes_stale_roles_and_imports_images_on_open(): void
+    {
+        $user = User::factory()->create();
+
+        $conversation = Conversation::create([
+            'sender_psid' => 'PSID_OLDER_THREAD',
+            'client_name' => 'Gelyn Tejeresas',
+            'platform' => 'messenger',
+            'is_paused_for_human' => false,
+        ]);
+
+        // Stale messages previously stored with wrong role ('user' for a Page reply)
+        $staleUserMsg = $conversation->messages()->create([
+            'role' => 'user',
+            'content' => 'Location and Setup?',
+        ]);
+        $staleUserMsg->timestamps = false;
+        $staleUserMsg->forceFill(['created_at' => '2026-11-30 13:11:00', 'updated_at' => '2026-11-30 13:11:00'])->saveQuietly();
+
+        $stalePageMsg = $conversation->messages()->create([
+            'role' => 'user',
+            'content' => "Hi Miss Gelyn, here's the package for your review!",
+        ]);
+        $stalePageMsg->timestamps = false;
+        $stalePageMsg->forceFill(['created_at' => '2026-11-30 13:33:00', 'updated_at' => '2026-11-30 13:33:00'])->saveQuietly();
+
+        Http::fake([
+            'graph.facebook.com/v21.0/me?fields=id*' => Http::response(['id' => 'PAGE_ASCENTS_1'], 200),
+            'graph.facebook.com/v21.0/me/conversations*' => Http::response([
+                'data' => [
+                    [
+                        'id' => 't_older_1',
+                        'updated_time' => '2026-11-30T13:33:05+0000',
+                        'participants' => [
+                            'data' => [
+                                ['id' => 'PAGE_ASCENTS_1', 'name' => 'áscents FRAGRANCE'],
+                                ['id' => 'PSID_OLDER_THREAD', 'name' => 'Gelyn Tejeresas'],
+                            ],
+                        ],
+                        'messages' => [
+                            'data' => [
+                                [
+                                    'id' => 'm_img_1',
+                                    'message' => '',
+                                    'from' => ['id' => 'PAGE_ASCENTS_1', 'name' => 'áscents FRAGRANCE'],
+                                    'created_time' => '2026-11-30T13:33:05+0000',
+                                    'attachments' => [
+                                        'data' => [
+                                            [
+                                                'mime_type' => 'image/jpeg',
+                                                'name' => 'package.jpg',
+                                                'image_data' => ['url' => 'https://cdn.example.test/package.jpg'],
+                                            ],
+                                        ],
+                                    ],
+                                ],
+                                [
+                                    'id' => 'm_page_1',
+                                    'message' => "Hi Miss Gelyn, here's the package for your review!",
+                                    'from' => ['id' => 'PAGE_ASCENTS_1', 'name' => 'áscents FRAGRANCE'],
+                                    'created_time' => '2026-11-30T13:33:00+0000',
+                                ],
+                                [
+                                    'id' => 'm_user_1',
+                                    'message' => 'Location and Setup?',
+                                    'from' => ['id' => 'PSID_OLDER_THREAD', 'name' => 'Gelyn Tejeresas'],
+                                    'created_time' => '2026-11-30T13:11:00+0000',
                                 ],
                             ],
                         ],
@@ -884,15 +1143,17 @@ REPLY;
             ], 200),
         ]);
 
-        Livewire::actingAs($admin)
+        Livewire::actingAs($user)
             ->test(ConversationMonitor::class)
-            ->call('syncFromMetaInbox')
-            ->assertSee('Synced 1 existing conversation(s) from Meta Business Suite Inbox.')
-            ->assertSee('Neil Tester');
+            ->call('selectConversation', $conversation->id)
+            ->call('loadSelectedThread')
+            ->assertSet('threadSyncNotice', null);
 
-        $synced = Conversation::where('sender_psid', 'PSID_EXISTING_CLIENT')->first();
-        $this->assertNotNull($synced);
-        $this->assertSame('Neil Tester', $synced->client_name);
-        $this->assertEquals(2, $synced->messages()->count());
+        $ordered = $conversation->messages()->oldest('id')->get();
+        $this->assertCount(3, $ordered);
+        $this->assertSame('user', $ordered[0]->role);
+        $this->assertSame('model', $ordered[1]->role);
+        $this->assertSame('model', $ordered[2]->role);
+        $this->assertSame('https://cdn.example.test/package.jpg', $ordered[2]->attachments[0]['url']);
     }
 }

@@ -11,7 +11,15 @@ class Message extends Model
         'conversation_id',
         'role',
         'content',
+        'attachments',
     ];
+
+    protected function casts(): array
+    {
+        return [
+            'attachments' => 'array',
+        ];
+    }
 
     public function conversation(): BelongsTo
     {
