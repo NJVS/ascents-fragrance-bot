@@ -21,6 +21,38 @@ class GeminiResponseParser
     }
 
     /**
+     * Merge consecutive same-role messages into valid alternating Gemini conversation turns.
+     *
+     * @param  array<int, array{role: string, content: string}>  $messages
+     * @return array<int, array{role: string, parts: array<int, array{text: string}>}>
+     */
+    public static function mergeConsecutiveTurns(array $messages, int $limit = 10): array
+    {
+        $turns = [];
+
+        foreach ($messages as $msg) {
+            $text = trim((string) ($msg['content'] ?? ''));
+            if ($text === '') {
+                continue;
+            }
+
+            $role = ($msg['role'] ?? 'user') === 'model' ? 'model' : 'user';
+            $lastIdx = count($turns) - 1;
+
+            if ($lastIdx >= 0 && $turns[$lastIdx]['role'] === $role) {
+                $turns[$lastIdx]['parts'][0]['text'] .= "\n\n".$text;
+            } else {
+                $turns[] = [
+                    'role' => $role,
+                    'parts' => [['text' => $text]],
+                ];
+            }
+        }
+
+        return array_slice($turns, -$limit);
+    }
+
+    /**
      * Extract all non-thought text parts from the first Gemini candidate.
      */
     public static function extractText(array $payload): string

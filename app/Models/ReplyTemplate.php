@@ -42,7 +42,7 @@ class ReplyTemplate extends Model
     public static function appendActiveTemplatesToPrompt(string $baseSystemPrompt, string $customerName = 'there'): string
     {
         $resolvedName = trim($customerName) !== '' ? trim($customerName) : 'there';
-        $todayDateLine = "Today's Date: ".now()->format('F j, Y');
+        $todayDateLine = "Today's Date: ".now('Asia/Manila')->format('F j, Y');
 
         $personalizationRule = "The customer's name is {$resolvedName}. Greet them naturally using their first name (e.g. 'Hello {$resolvedName}!'). NEVER use generic pet names like 'love', 'dear', or 'babe'.";
 

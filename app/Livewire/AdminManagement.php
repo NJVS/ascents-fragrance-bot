@@ -44,6 +44,8 @@ class AdminManagement extends Component
 
     public function openAddModal(): void
     {
+        abort_unless(Auth::user()?->role === 'admin', 403);
+
         $this->resetForm();
         $this->showAddModal = true;
     }
@@ -56,6 +58,8 @@ class AdminManagement extends Component
 
     public function addPerson(): void
     {
+        abort_unless(Auth::user()?->role === 'admin', 403);
+
         $validated = $this->validate();
 
         $user = User::create([
@@ -73,6 +77,8 @@ class AdminManagement extends Component
 
     public function removePerson(int $userId): void
     {
+        abort_unless(Auth::user()?->role === 'admin', 403);
+
         $this->errorMessage = null;
 
         if (Auth::id() === $userId) {

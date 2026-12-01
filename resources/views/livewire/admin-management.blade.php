@@ -53,14 +53,16 @@
                 </p>
             </div>
 
-            <button
-                type="button"
-                wire:click="openAddModal"
-                class="inline-flex items-center justify-center gap-2 rounded-xl bg-[#1877F2] hover:bg-[#166FE5] px-4 py-2.5 min-h-10 text-xs font-semibold text-white shadow-xs transition cursor-pointer shrink-0"
-            >
-                <span aria-hidden="true" class="text-sm leading-none font-bold">+</span>
-                <span>Add Person</span>
-            </button>
+            @if(auth()->user()?->role === 'admin')
+                <button
+                    type="button"
+                    wire:click="openAddModal"
+                    class="inline-flex items-center justify-center gap-2 rounded-xl bg-[#1877F2] hover:bg-[#166FE5] px-4 py-2.5 min-h-10 text-xs font-semibold text-white shadow-xs transition cursor-pointer shrink-0"
+                >
+                    <span aria-hidden="true" class="text-sm leading-none font-bold">+</span>
+                    <span>Add Person</span>
+                </button>
+            @endif
         </div>
 
         <!-- Accessible Tab Bar Header (tablist / tab / aria-selected) -->
@@ -196,7 +198,7 @@
                                     <span class="text-[11px] text-stone-400 italic">
                                         Owner / Current Session
                                     </span>
-                                @else
+                                @elseif(auth()->user()?->role === 'admin')
                                     <button
                                         type="button"
                                         wire:click="removePerson({{ $member->id }})"
@@ -205,6 +207,8 @@
                                     >
                                         Remove
                                     </button>
+                                @else
+                                    <span class="text-[11px] text-stone-400 italic">View only</span>
                                 @endif
                             </td>
                         </tr>

@@ -21,9 +21,9 @@ services:
       - key: LOG_LEVEL
         value: info
       - key: DB_CONNECTION
-        value: sqlite
-      - key: DB_DATABASE
-        value: /var/www/html/database/database.sqlite
+        value: pgsql
+      - key: DB_URL
+        sync: false
       - key: SESSION_DRIVER
         value: database
       - key: CACHE_STORE
@@ -46,10 +46,6 @@ services:
         sync: false
       - key: META_HANDOVER_LABEL
         value: "Human Takeover"
-      - key: META_FB_INBOX_APP_ID
-        value: "263902037430900"
-      - key: META_IG_INBOX_APP_ID
-        value: "1217981644879628"
       - key: FACEBOOK_LOGIN_ENABLED
         value: "false"
       - key: ADMIN_NAME

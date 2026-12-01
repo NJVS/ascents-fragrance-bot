@@ -156,7 +156,7 @@ class BotSettingsManager extends Component
             'role' => 'user',
             'type' => 'text',
             'content' => $userMessage,
-            'timestamp' => now()->format('h:i A'),
+            'timestamp' => now('Asia/Manila')->format('h:i A'),
             'handover_triggered' => false,
         ];
 
@@ -186,30 +186,13 @@ class BotSettingsManager extends Component
 
         try {
             $customerName = trim($this->sandboxCustomerName) !== '' ? trim($this->sandboxCustomerName) : 'there';
-            $promptWithDate = "Today's Date: ".now()->format('F j, Y')."\n\n".$this->systemPrompt;
-            $fullSystemInstruction = ReplyTemplate::appendActiveTemplatesToPrompt($promptWithDate, $customerName);
+            $fullSystemInstruction = ReplyTemplate::appendActiveTemplatesToPrompt($this->systemPrompt, $customerName);
 
-            // Merge consecutive model text bubbles into valid alternating turns for Gemini context
-            $turns = [];
-            foreach ($this->sandboxMessages as $msg) {
-                if (($msg['type'] ?? 'text') !== 'text' || trim((string) ($msg['content'] ?? '')) === '') {
-                    continue;
-                }
-
-                $lastIdx = count($turns) - 1;
-                if ($lastIdx >= 0 && $turns[$lastIdx]['role'] === $msg['role']) {
-                    $turns[$lastIdx]['parts'][0]['text'] .= "\n\n".$msg['content'];
-                } else {
-                    $turns[] = [
-                        'role' => $msg['role'],
-                        'parts' => [
-                            ['text' => $msg['content']],
-                        ],
-                    ];
-                }
-            }
-
-            $contents = array_slice($turns, -10);
+            $textMessages = array_values(array_filter(
+                $this->sandboxMessages,
+                fn (array $msg) => ($msg['type'] ?? 'text') === 'text'
+            ));
+            $contents = GeminiResponseParser::mergeConsecutiveTurns($textMessages, 10);
 
             $response = Http::timeout(25)->post(
                 "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$apiKey}",

@@ -65,6 +65,8 @@ class AuthController extends Controller
      */
     public function redirectToFacebook(): RedirectResponse
     {
+        abort_unless(config('services.facebook.login_enabled'), 404);
+
         return Socialite::driver('facebook')
             ->scopes(['email', 'public_profile'])
             ->redirect();
@@ -75,6 +77,8 @@ class AuthController extends Controller
      */
     public function handleFacebookCallback(Request $request): RedirectResponse
     {
+        abort_unless(config('services.facebook.login_enabled'), 404);
+
         try {
             $facebookUser = Socialite::driver('facebook')->user();
         } catch (Throwable $e) {

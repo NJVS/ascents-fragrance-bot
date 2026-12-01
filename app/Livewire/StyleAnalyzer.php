@@ -66,9 +66,10 @@ class StyleAnalyzer extends Component
         }
 
         try {
+            $graphVersion = (string) config('services.meta.graph_version', 'v21.0');
             $response = Http::withToken($pageAccessToken)
                 ->timeout(20)
-                ->get('https://graph.facebook.com/v21.0/me/conversations', [
+                ->get("https://graph.facebook.com/{$graphVersion}/me/conversations", [
                     'fields' => 'messages{message,from,created_time}',
                 ]);
 
@@ -180,6 +181,7 @@ PROMPT;
                             ],
                         ],
                     ],
+                    'safetySettings' => GeminiResponseParser::defaultSafetySettings(),
                 ]
             );
 

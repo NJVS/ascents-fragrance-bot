@@ -64,48 +64,55 @@ class ProcessMetaWebhookMessage implements ShouldQueue
 
         $conversation->touch();
 
+        // Resolve customer profile before early return when missing so paused/disabled threads show real names
+        $needsProfile = trim((string) $conversation->client_name) === '' && trim((string) $conversation->client_username) === '';
+        $isAiSuppressed = ! $settings->is_enabled || $conversation->is_paused_for_human || $this->incomingText === '';
+
+        if ($needsProfile || ! $isAiSuppressed) {
+            $profile = $this->resolveCustomerProfile($this->senderPsid, $this->platform);
+            $customerName = $profile['first_name'];
+
+            $profileUpdates = [];
+            if ($profile['full_name'] !== '' && $conversation->client_name !== $profile['full_name']) {
+                $profileUpdates['client_name'] = $profile['full_name'];
+            }
+            if ($profile['username'] !== '' && $conversation->client_username !== $profile['username']) {
+                $profileUpdates['client_username'] = $profile['username'];
+            }
+            if (! empty($profileUpdates)) {
+                $conversation->update($profileUpdates);
+            }
+        } else {
+            $customerName = 'there';
+        }
+
         // Check global kill-switch, per-conversation human takeover pause, or image-only message
-        if (! $settings->is_enabled || $conversation->is_paused_for_human || $this->incomingText === '') {
+        if ($isAiSuppressed) {
             return;
         }
 
-        // Resolve customer profile (first_name, full name, username) from Meta Graph API (cached 24h)
-        $profile = $this->resolveCustomerProfile($this->senderPsid, $this->platform);
-        $customerName = $profile['first_name'];
-
-        $profileUpdates = [];
-        if ($profile['full_name'] !== '' && $conversation->client_name !== $profile['full_name']) {
-            $profileUpdates['client_name'] = $profile['full_name'];
-        }
-        if ($profile['username'] !== '' && $conversation->client_username !== $profile['username']) {
-            $profileUpdates['client_username'] = $profile['username'];
-        }
-        if (! empty($profileUpdates)) {
-            $conversation->update($profileUpdates);
-        }
-
-        // Fetch the last 10 text messages in chronological order for multi-turn Gemini context
-        $contents = $conversation->messages()
+        // Fetch recent text messages chronologically and merge consecutive same-role turns for Gemini
+        $recentMessages = $conversation->messages()
             ->where('content', '!=', '')
-            ->latest('id')
-            ->take(10)
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->take(20)
             ->get()
             ->reverse()
             ->values()
             ->map(fn (Message $message) => [
                 'role' => $message->role,
-                'parts' => [
-                    ['text' => $message->content],
-                ],
+                'content' => $message->content,
             ])
             ->all();
+
+        $contents = GeminiResponseParser::mergeConsecutiveTurns($recentMessages, 10);
 
         $modelName = $settings->model_name ?: config('services.gemini.model', 'gemini-3.5-flash-lite');
         $geminiApiKey = config('services.gemini.api_key');
 
-        $promptWithDate = "Today's Date: ".now()->format('F j, Y')."\n\n".(string) $settings->system_prompt;
         $systemInstructionText = ReplyTemplate::appendActiveTemplatesToPrompt(
-            $promptWithDate,
+            (string) $settings->system_prompt,
             $customerName
         );
 
@@ -184,11 +191,7 @@ class ProcessMetaWebhookMessage implements ShouldQueue
             }
 
             if ($handoverTriggered) {
-                $handoverService->handOffToHumanInbox(
-                    $this->senderPsid,
-                    $this->platform,
-                    'Human Takeover triggered by ascents AI'
-                );
+                $handoverService->handOffToHumanInbox($this->senderPsid);
             }
         }
     }
@@ -252,7 +255,8 @@ class ProcessMetaWebhookMessage implements ShouldQueue
             }
 
             $filename = basename($filePath);
-            $cachedAttachmentId = Cache::get("meta_package_attachment_id:{$filename}");
+            $attachmentCacheKey = "meta_package_attachment_id:{$this->platform}:{$filename}";
+            $cachedAttachmentId = Cache::get($attachmentCacheKey);
 
             try {
                 if (! empty($cachedAttachmentId)) {
@@ -305,7 +309,7 @@ class ProcessMetaWebhookMessage implements ShouldQueue
 
                     $attachmentId = data_get($uploadResponse->json(), 'attachment_id');
                     if (! empty($attachmentId)) {
-                        Cache::put("meta_package_attachment_id:{$filename}", $attachmentId, now()->addDays(7));
+                        Cache::put($attachmentCacheKey, $attachmentId, now()->addDays(7));
                     }
                 } else {
                     Log::warning('Meta Graph API image upload failed.', [

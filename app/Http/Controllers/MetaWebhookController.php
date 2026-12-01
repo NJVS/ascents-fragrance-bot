@@ -206,7 +206,7 @@ class MetaWebhookController extends Controller
         $appSecret = trim((string) config('services.meta.app_secret', ''));
 
         if ($appSecret === '' || $appSecret === 'your_meta_app_secret') {
-            return true;
+            return app()->environment('local', 'testing');
         }
 
         $signatureHeader = (string) $request->header('X-Hub-Signature-256', '');

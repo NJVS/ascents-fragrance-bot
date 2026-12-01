@@ -171,7 +171,7 @@ class MetaWebhookAndDashboardTest extends TestCase
             }
 
             $systemInstruction = (string) data_get($request->data(), 'systemInstruction.parts.0.text', '');
-            $expectedToday = "Today's Date: ".now()->format('F j, Y');
+            $expectedToday = "Today's Date: ".now('Asia/Manila')->format('F j, Y');
 
             return str_contains($systemInstruction, $expectedToday)
                 && str_contains($systemInstruction, "The customer's name is Bianca. Greet them naturally using their first name (e.g. 'Hello Bianca!'). NEVER use generic pet names like 'love', 'dear', or 'babe'.")
@@ -210,7 +210,12 @@ class MetaWebhookAndDashboardTest extends TestCase
 
     public function test_meta_webhook_respects_paused_for_human_and_global_kill_switch(): void
     {
-        Http::fake();
+        Http::fake([
+            'graph.facebook.com/v21.0/PSID_PAUSED_USER*' => Http::response([
+                'first_name' => 'Paused',
+                'last_name' => 'Client',
+            ], 200),
+        ]);
 
         $pausedConv = Conversation::create([
             'sender_psid' => 'PSID_PAUSED_USER',
@@ -230,13 +235,16 @@ class MetaWebhookAndDashboardTest extends TestCase
                     ],
                 ],
             ],
-            ])->assertStatus(200);
+        ])->assertStatus(200);
 
-            $this->assertEquals(1, $pausedConv->messages()->count());
-            $this->assertSame('user', $pausedConv->messages()->first()->role);
-            $this->assertSame('Are you there?', $pausedConv->messages()->first()->content);
-            Http::assertNothingSent();
-        }
+        $this->assertEquals(1, $pausedConv->messages()->count());
+        $this->assertSame('user', $pausedConv->messages()->first()->role);
+        $this->assertSame('Are you there?', $pausedConv->messages()->first()->content);
+        $this->assertSame('Paused Client', $pausedConv->fresh()->client_name);
+
+        Http::assertNotSent(fn ($req) => str_contains($req->url(), 'generativelanguage.googleapis.com'));
+        Http::assertNotSent(fn ($req) => str_contains($req->url(), '/me/messages'));
+    }
 
         public function test_dashboard_and_livewire_components_work(): void
         {
@@ -372,6 +380,12 @@ class MetaWebhookAndDashboardTest extends TestCase
 
     public function test_facebook_oauth_callback_verifies_invited_email(): void
     {
+        // When FACEBOOK_LOGIN_ENABLED=false, direct OAuth routes must return 404
+        $this->get('/auth/facebook')->assertStatus(404);
+        $this->get('/auth/facebook/callback')->assertStatus(404);
+
+        config(['services.facebook.login_enabled' => true]);
+
         $invited = User::create([
             'name' => 'Camille Dev',
             'email' => 'camille@ascentsfragrance.com',
@@ -929,6 +943,65 @@ REPLY;
                     ],
                 ],
             ], 200),
+            'graph.facebook.com/v21.0/me/conversations*limit=25*platform=instagram*' => Http::response([
+                'data' => [
+                    [
+                        'id' => 't_ig_blossom',
+                        'updated_time' => '2026-11-29T07:00:00+0000',
+                        'participants' => [
+                            'data' => [
+                                ['id' => 'IG_ASCENTS_1', 'username' => 'ascentsfragrance'],
+                                ['id' => 'IGSID_BLOSSOM', 'name' => 'Blossom de Lima', 'username' => 'blossomdelima'],
+                            ],
+                        ],
+                    ],
+                ],
+            ], 200),
+            'graph.facebook.com/v21.0/me/conversations*platform=instagram*' => Http::response([
+                'data' => [],
+            ], 200),
+            'graph.facebook.com/v21.0/t_ig_blossom*' => Http::response([
+                'messages' => [
+                    'data' => [
+                        [
+                            'message' => 'Okay po Miss Blossom, noted.',
+                            'from' => ['id' => 'IG_ASCENTS_1', 'username' => 'ascentsfragrance'],
+                            'created_time' => '2026-11-29T07:00:00+0000',
+                        ],
+                    ],
+                ],
+            ], 200),
+            'graph.facebook.com/v21.0/me/conversations*after=SEARCH_PAGE_3*' => Http::response([
+                'data' => [
+                    [
+                        'id' => 't_older_batch2',
+                        'updated_time' => '2026-11-10T07:00:00+0000',
+                        'participants' => [
+                            'data' => [
+                                ['id' => 'PAGE_ASCENTS_1', 'name' => 'Ascents Fragrance Bar'],
+                                ['id' => 'PSID_OLDER_BATCH2', 'name' => 'Blossom Older'],
+                            ],
+                        ],
+                    ],
+                ],
+            ], 200),
+            'graph.facebook.com/v21.0/me/conversations*after=SEARCH_PAGE_2*' => Http::response([
+                'data' => [
+                    [
+                        'id' => 't_unrelated_page2',
+                        'updated_time' => '2026-11-15T07:00:00+0000',
+                        'participants' => [
+                            'data' => [
+                                ['id' => 'PAGE_ASCENTS_1', 'name' => 'Ascents Fragrance Bar'],
+                                ['id' => 'PSID_OTHER_2', 'name' => 'Random Client'],
+                            ],
+                        ],
+                    ],
+                ],
+                'paging' => [
+                    'next' => 'https://graph.facebook.com/v21.0/me/conversations?after=SEARCH_PAGE_3',
+                ],
+            ], 200),
             'graph.facebook.com/v21.0/me/conversations*limit=100*' => Http::response([
                 'data' => [
                     [
@@ -942,6 +1015,9 @@ REPLY;
                         ],
                     ],
                 ],
+                'paging' => [
+                    'next' => 'https://graph.facebook.com/v21.0/me/conversations?after=SEARCH_PAGE_2',
+                ],
             ], 200),
             'graph.facebook.com/v21.0/t_older_target*' => Http::response([
                 'messages' => [
@@ -950,6 +1026,17 @@ REPLY;
                             'message' => 'Following up on our 200 pax package!',
                             'from' => ['id' => 'PSID_OLDER_VIP', 'name' => 'Blossom VIP'],
                             'created_time' => '2026-11-20T07:00:00+0000',
+                        ],
+                    ],
+                ],
+            ], 200),
+            'graph.facebook.com/v21.0/t_older_batch2*' => Http::response([
+                'messages' => [
+                    'data' => [
+                        [
+                            'message' => 'Older inquiry from November!',
+                            'from' => ['id' => 'PSID_OLDER_BATCH2', 'name' => 'Blossom Older'],
+                            'created_time' => '2026-11-10T07:00:00+0000',
                         ],
                     ],
                 ],
@@ -964,7 +1051,7 @@ REPLY;
 
         Livewire::actingAs($admin)
             ->test(ConversationMonitor::class)
-            // Initial Sync loads ONLY 10 chats (1 fast request)
+            // Initial Sync loads latest 10 chats
             ->call('syncFromMetaInbox')
             ->assertSee('Loaded latest 10 conversation(s). Click Next to load 10 more.')
             ->assertViewHas('conversations', fn ($paginator) => $paginator->count() === 10 && $paginator->total() === 10)
@@ -973,10 +1060,22 @@ REPLY;
             ->call('goToNextPage')
             ->assertSee('Neil Tester')
             ->assertViewHas('conversations', fn ($paginator) => $paginator->total() === 11)
-            // Searching across ALL Meta Inbox finds an older client not in the first 20
+            // Unified Search scans both Messenger + Instagram together and saves cursor for older batches
             ->set('search', 'blossom')
             ->call('searchMetaInbox')
-            ->assertSee('Blossom VIP');
+            ->assertSee('Blossom VIP')
+            ->assertSee('Blossom de Lima')
+            ->assertDontSee('Blossom Older')
+            ->assertSet('metaSearchNextUrl', 'https://graph.facebook.com/v21.0/me/conversations?after=SEARCH_PAGE_3')
+            // Auto-filtering by Instagram shows only Instagram results without re-searching
+            ->set('filterPlatform', 'instagram')
+            ->assertSee('Blossom de Lima')
+            ->assertDontSee('Blossom VIP')
+            // Switching back to All and clicking Next/searchNextMetaBatch loads older matches
+            ->set('filterPlatform', 'all')
+            ->call('searchNextMetaBatch')
+            ->assertSee('Blossom Older')
+            ->assertSet('metaSearchNextUrl', null);
 
         $synced = Conversation::where('sender_psid', 'PSID_EXISTING_CLIENT')->first();
         $this->assertNotNull($synced);
@@ -994,6 +1093,13 @@ REPLY;
         $olderVip = Conversation::where('sender_psid', 'PSID_OLDER_VIP')->first();
         $this->assertNotNull($olderVip);
         $this->assertEquals(1, $olderVip->messages()->count());
+
+        $igBlossom = Conversation::where('sender_psid', 'IGSID_BLOSSOM')->first();
+        $this->assertNotNull($igBlossom);
+        $this->assertSame('instagram', $igBlossom->platform);
+        $this->assertSame('Blossom de Lima', $igBlossom->client_name);
+        $this->assertSame('blossomdelima', $igBlossom->client_username);
+        $this->assertEquals(1, $igBlossom->messages()->count());
     }
 
     public function test_meta_webhook_records_live_business_suite_echoes_and_customer_images_without_duplicating_bot_replies(): void
@@ -1065,7 +1171,8 @@ REPLY;
         $this->assertSame('', $messages[1]->content);
         $this->assertSame('https://cdn.example.test/client-peg.jpg', $messages[1]->attachments[0]['url']);
 
-        Http::assertNothingSent();
+        Http::assertNotSent(fn ($req) => str_contains($req->url(), 'generativelanguage.googleapis.com'));
+        Http::assertNotSent(fn ($req) => str_contains($req->url(), '/me/messages'));
     }
 
     public function test_lazy_load_selected_thread_fixes_stale_roles_and_imports_images_on_open(): void
@@ -1155,5 +1262,50 @@ REPLY;
         $this->assertSame('model', $ordered[1]->role);
         $this->assertSame('model', $ordered[2]->role);
         $this->assertSame('https://cdn.example.test/package.jpg', $ordered[2]->attachments[0]['url']);
+    }
+
+    public function test_security_and_ai_hardening_from_ponytail_audit(): void
+    {
+        // 1. Developers cannot add or remove team members in AdminManagement
+        $owner = User::where('role', 'admin')->firstOrFail();
+        $developer = User::create([
+            'name' => 'Dev Collaborator',
+            'email' => 'dev.collab@ascentsfragrance.com',
+            'role' => 'developer',
+            'status' => 'active',
+            'password' => 'secret123',
+        ]);
+
+        Livewire::actingAs($developer)
+            ->test(AdminManagement::class)
+            ->call('removePerson', $owner->id)
+            ->assertForbidden();
+
+        $this->assertDatabaseHas('users', ['id' => $owner->id]);
+
+        // 2. Consecutive same-role messages merge cleanly for Gemini
+        $merged = \App\Services\GeminiResponseParser::mergeConsecutiveTurns([
+            ['role' => 'user', 'content' => 'Hi!'],
+            ['role' => 'user', 'content' => '100 pax debut po'],
+            ['role' => 'model', 'content' => 'Hello!'],
+            ['role' => 'model', 'content' => 'Which mL package?'],
+        ]);
+
+        $this->assertCount(2, $merged);
+        $this->assertSame('user', $merged[0]['role']);
+        $this->assertSame("Hi!\n\n100 pax debut po", $merged[0]['parts'][0]['text']);
+        $this->assertSame('model', $merged[1]['role']);
+        $this->assertSame("Hello!\n\nWhich mL package?", $merged[1]['parts'][0]['text']);
+
+        // 3. Unsigned webhooks are rejected in production when META_APP_SECRET is empty
+        config(['services.meta.app_secret' => '']);
+        $originalEnv = $this->app['env'];
+        $this->app['env'] = 'production';
+        try {
+            $this->postJson('/api/webhook/meta', ['object' => 'page', 'entry' => []])
+                ->assertStatus(403);
+        } finally {
+            $this->app['env'] = $originalEnv;
+        }
     }
 }

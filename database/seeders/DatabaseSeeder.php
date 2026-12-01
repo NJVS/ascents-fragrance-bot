@@ -9,6 +9,8 @@ use App\Models\User;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 class DatabaseSeeder extends Seeder
 {
@@ -20,19 +22,42 @@ class DatabaseSeeder extends Seeder
     public function run(): void
     {
         // Create or update the initial owner administrator account from environment config
-        $adminEmail = config('services.admin.email', 'admin@ascentsfragrance.com');
-        $adminPassword = config('services.admin.password', 'password123');
-        $adminName = config('services.admin.name', 'Neil (Owner)');
+        $adminEmail = (string) config('services.admin.email', 'admin@ascentsfragrance.com');
+        $adminPassword = trim((string) config('services.admin.password', ''));
+        $adminName = (string) config('services.admin.name', 'Neil (Owner)');
 
-        User::updateOrCreate(
-            ['email' => $adminEmail],
-            [
+        $existingAdmin = User::where('email', $adminEmail)->first();
+
+        if ($existingAdmin) {
+            $updates = [
                 'name' => $adminName,
-                'password' => Hash::make((string) $adminPassword),
                 'role' => 'admin',
                 'status' => 'active',
-            ]
-        );
+            ];
+
+            if ($adminPassword !== '') {
+                $updates['password'] = Hash::make($adminPassword);
+            }
+
+            $existingAdmin->update($updates);
+        } else {
+            if ($adminPassword === '') {
+                if (app()->environment('local', 'testing')) {
+                    $adminPassword = 'password123';
+                } else {
+                    $adminPassword = Str::random(32);
+                    Log::warning('ADMIN_PASSWORD is not set in production; generated a random password for the initial admin user.');
+                }
+            }
+
+            User::create([
+                'email' => $adminEmail,
+                'name' => $adminName,
+                'password' => Hash::make($adminPassword),
+                'role' => 'admin',
+                'status' => 'active',
+            ]);
+        }
 
         $defaultSystemPrompt = <<<'PROMPT'
 You are the official AI Fragrance Concierge for "áscents FRAGRANCE" (@ascents.fragrance | +63 977 762 9410), based in Cavite and catering to Metro Manila and South areas around Cavite, offering Luxury Perfume Bar (5ml–30ml) and Home Spray Bar (50ml) setups for weddings, debuts, corporate events, and private celebrations.

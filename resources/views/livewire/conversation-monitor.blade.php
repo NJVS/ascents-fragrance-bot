@@ -49,57 +49,90 @@
             </div>
         @endif
 
-        <search class="flex flex-col sm:flex-row gap-2">
-            <label for="client-search" class="visually-hidden">Search conversations by client name or username</label>
-            <input
-                id="client-search"
-                type="search"
-                wire:model.live.debounce.250ms="search"
-                enterkeyhint="search"
-                autocorrect="off"
-                autocapitalize="none"
-                spellcheck="false"
-                placeholder="Search by client name or username..."
-                class="flex-1 rounded-xl border border-stone-300 bg-white px-3.5 py-1.5 text-base sm:text-xs text-stone-800 placeholder-stone-400 focus:border-amber-600 focus:outline-none focus:ring-1 focus:ring-amber-600"
-            />
-            @if(trim($search) !== '')
-                <button
-                    type="button"
-                    wire:click="searchMetaInbox"
-                    wire:loading.attr="disabled"
-                    wire:target="searchMetaInbox"
-                    class="inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 disabled:opacity-60 px-3 py-1.5 text-xs font-semibold text-amber-900 transition cursor-pointer shrink-0"
-                >
-                    <progress wire:loading wire:target="searchMetaInbox" aria-label="Searching Meta Inbox" class="loading-spinner text-amber-700"></progress>
-                    <span wire:loading.remove wire:target="searchMetaInbox">Search All Meta</span>
-                    <span wire:loading wire:target="searchMetaInbox">Searching...</span>
-                </button>
-            @endif
-            <div role="group" aria-label="Filter thread status" class="inline-flex rounded-xl bg-stone-100 p-1 text-xs">
-                <button
-                    type="button"
-                    aria-pressed="{{ $filterStatus === 'all' ? 'true' : 'false' }}"
-                    wire:click="$set('filterStatus', 'all')"
-                    class="px-2.5 py-1 rounded-lg font-medium transition cursor-pointer {{ $filterStatus === 'all' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600 hover:text-stone-900' }}"
-                >
-                    All
-                </button>
-                <button
-                    type="button"
-                    aria-pressed="{{ $filterStatus === 'active' ? 'true' : 'false' }}"
-                    wire:click="$set('filterStatus', 'active')"
-                    class="px-2.5 py-1 rounded-lg font-medium transition cursor-pointer {{ $filterStatus === 'active' ? 'bg-white text-emerald-700 shadow-xs' : 'text-stone-600 hover:text-stone-900' }}"
-                >
-                    AI Active
-                </button>
-                <button
-                    type="button"
-                    aria-pressed="{{ $filterStatus === 'paused' ? 'true' : 'false' }}"
-                    wire:click="$set('filterStatus', 'paused')"
-                    class="px-2.5 py-1 rounded-lg font-medium transition cursor-pointer {{ $filterStatus === 'paused' ? 'bg-white text-amber-700 shadow-xs' : 'text-stone-600 hover:text-stone-900' }}"
-                >
-                    Human Takeover
-                </button>
+        <search class="flex flex-col lg:flex-row gap-2">
+            <div class="flex flex-1 gap-2 min-w-0">
+                <label for="client-search" class="visually-hidden">Search conversations by client name or username</label>
+                <input
+                    id="client-search"
+                    type="search"
+                    wire:model.live.debounce.250ms="search"
+                    wire:keydown.enter="searchMetaInbox"
+                    enterkeyhint="search"
+                    autocorrect="off"
+                    autocapitalize="none"
+                    spellcheck="false"
+                    placeholder="Search by client name or username..."
+                    class="flex-1 min-w-0 rounded-xl border border-stone-300 bg-white px-3.5 py-1.5 text-base sm:text-xs text-stone-800 placeholder-stone-400 focus:border-amber-600 focus:outline-none focus:ring-1 focus:ring-amber-600"
+                />
+                @if(trim($search) !== '')
+                    <button
+                        type="button"
+                        wire:click="searchMetaInbox"
+                        wire:loading.attr="disabled"
+                        wire:target="searchMetaInbox"
+                        class="inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 disabled:opacity-60 px-3.5 py-1.5 text-xs font-semibold text-amber-900 transition cursor-pointer shrink-0"
+                    >
+                        <progress wire:loading wire:target="searchMetaInbox" aria-label="Searching Meta Inbox" class="loading-spinner text-amber-700"></progress>
+                        <span wire:loading.remove wire:target="searchMetaInbox">Search</span>
+                        <span wire:loading wire:target="searchMetaInbox">Searching...</span>
+                    </button>
+                @endif
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+                <div role="group" aria-label="Filter platform" class="inline-flex rounded-xl bg-stone-100 p-1 text-xs">
+                    <button
+                        type="button"
+                        aria-pressed="{{ $filterPlatform === 'all' ? 'true' : 'false' }}"
+                        wire:click="$set('filterPlatform', 'all')"
+                        class="px-2.5 py-1 rounded-lg font-medium transition cursor-pointer {{ $filterPlatform === 'all' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600 hover:text-stone-900' }}"
+                    >
+                        All
+                    </button>
+                    <button
+                        type="button"
+                        aria-pressed="{{ $filterPlatform === 'messenger' ? 'true' : 'false' }}"
+                        wire:click="$set('filterPlatform', 'messenger')"
+                        class="px-2.5 py-1 rounded-lg font-medium transition cursor-pointer {{ $filterPlatform === 'messenger' ? 'bg-white text-blue-700 shadow-xs' : 'text-stone-600 hover:text-stone-900' }}"
+                    >
+                        Messenger
+                    </button>
+                    <button
+                        type="button"
+                        aria-pressed="{{ $filterPlatform === 'instagram' ? 'true' : 'false' }}"
+                        wire:click="$set('filterPlatform', 'instagram')"
+                        class="px-2.5 py-1 rounded-lg font-medium transition cursor-pointer {{ $filterPlatform === 'instagram' ? 'bg-white text-pink-700 shadow-xs' : 'text-stone-600 hover:text-stone-900' }}"
+                    >
+                        Instagram
+                    </button>
+                </div>
+
+                <div role="group" aria-label="Filter thread status" class="inline-flex rounded-xl bg-stone-100 p-1 text-xs">
+                    <button
+                        type="button"
+                        aria-pressed="{{ $filterStatus === 'all' ? 'true' : 'false' }}"
+                        wire:click="$set('filterStatus', 'all')"
+                        class="px-2.5 py-1 rounded-lg font-medium transition cursor-pointer {{ $filterStatus === 'all' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600 hover:text-stone-900' }}"
+                    >
+                        All
+                    </button>
+                    <button
+                        type="button"
+                        aria-pressed="{{ $filterStatus === 'active' ? 'true' : 'false' }}"
+                        wire:click="$set('filterStatus', 'active')"
+                        class="px-2.5 py-1 rounded-lg font-medium transition cursor-pointer {{ $filterStatus === 'active' ? 'bg-white text-emerald-700 shadow-xs' : 'text-stone-600 hover:text-stone-900' }}"
+                    >
+                        AI Active
+                    </button>
+                    <button
+                        type="button"
+                        aria-pressed="{{ $filterStatus === 'paused' ? 'true' : 'false' }}"
+                        wire:click="$set('filterStatus', 'paused')"
+                        class="px-2.5 py-1 rounded-lg font-medium transition cursor-pointer {{ $filterStatus === 'paused' ? 'bg-white text-amber-700 shadow-xs' : 'text-stone-600 hover:text-stone-900' }}"
+                    >
+                        Human Takeover
+                    </button>
+                </div>
             </div>
         </search>
     </div>
@@ -215,29 +248,20 @@
                 <p class="text-sm font-medium text-stone-700">No matching conversations found</p>
                 <p class="text-xs text-stone-500">
                     @if(trim($search) !== '')
-                        Not in the loaded threads yet? Search directly across all Meta Business Suite conversations.
+                        Click <strong>Search</strong> (or press Enter) to search across Meta Business Suite, or click <strong>Next</strong> below to scan older threads.
                     @else
                         Click <strong>Sync Meta Inbox</strong> to load the latest 10 threads, or wait for incoming Meta webhook messages.
                     @endif
                 </p>
-                @if(trim($search) !== '')
-                    <button
-                        type="button"
-                        wire:click="searchMetaInbox"
-                        wire:loading.attr="disabled"
-                        wire:target="searchMetaInbox"
-                        class="inline-flex items-center gap-1.5 rounded-xl bg-stone-900 hover:bg-stone-800 disabled:opacity-60 px-4 py-2 text-xs font-semibold text-white transition cursor-pointer"
-                    >
-                        <progress wire:loading wire:target="searchMetaInbox" aria-label="Searching Meta Inbox" class="loading-spinner text-amber-400"></progress>
-                        <span wire:loading.remove wire:target="searchMetaInbox">Search All Meta Inbox for "{{ trim($search) }}"</span>
-                        <span wire:loading wire:target="searchMetaInbox">Searching Meta Inbox...</span>
-                    </button>
-                @endif
             </div>
         @endforelse
     </div>
 
-    @if($conversations->hasPages() || ($metaNextPageUrl && trim($search) === ''))
+    @php
+        $hasRemoteNextBrowse = trim($search) === '' && $metaNextPageUrl;
+        $hasRemoteNextSearch = trim($search) !== '' && $metaSearchNextUrl;
+    @endphp
+    @if($conversations->hasPages() || $hasRemoteNextBrowse || $hasRemoteNextSearch)
         <nav aria-label="Customer threads pagination" class="px-6 py-3 border-t border-stone-100 bg-stone-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-stone-600">
             <span>
                 Showing <strong class="font-semibold text-stone-900">{{ $conversations->firstItem() ?? 0 }}–{{ $conversations->lastItem() ?? 0 }}</strong>
@@ -261,11 +285,11 @@
                     wire:click="goToNextPage"
                     wire:loading.attr="disabled"
                     wire:target="goToNextPage"
-                    @disabled(! $conversations->hasMorePages() && (! $metaNextPageUrl || trim($search) !== ''))
+                    @disabled(! $conversations->hasMorePages() && ! $hasRemoteNextBrowse && ! $hasRemoteNextSearch)
                     class="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 disabled:opacity-45 disabled:cursor-not-allowed px-3 py-1.5 text-xs font-semibold text-stone-700 transition cursor-pointer"
                 >
-                    <progress wire:loading wire:target="goToNextPage" aria-label="Loading next 10 threads" class="loading-spinner text-stone-600"></progress>
-                    <span wire:loading.remove wire:target="goToNextPage">{{ ! $conversations->hasMorePages() && $metaNextPageUrl && trim($search) === '' ? 'Load Next 10' : 'Next' }}</span>
+                    <progress wire:loading wire:target="goToNextPage" aria-label="Loading next threads" class="loading-spinner text-stone-600"></progress>
+                    <span wire:loading.remove wire:target="goToNextPage">Next</span>
                     <span wire:loading wire:target="goToNextPage">Loading...</span>
                 </button>
             </div>
@@ -399,6 +423,9 @@
                     role="tabpanel"
                     aria-labelledby="modal-tab-thread"
                     @if($modalTab !== 'thread') hidden="until-found" @else tabindex="0" @endif
+                    x-data
+                    x-init="$nextTick(() => { $el.scrollTop = $el.scrollHeight; })"
+                    x-on:thread-messages-loaded.window="$nextTick(() => { $el.scrollTop = $el.scrollHeight; })"
                     class="flex-1 overflow-y-auto custom-scroller bg-stone-50/70 focus:outline-none"
                 >
                     <div class="p-6 space-y-3">
@@ -410,7 +437,7 @@
                                         <div class="max-w-[85%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed shadow-2xs bg-white border border-stone-200 text-stone-800 rounded-bl-xs">
                                             <div class="flex items-center justify-between gap-4 mb-1 text-[10px] text-stone-400">
                                                 <span class="font-semibold uppercase">{{ $modalDisplayName }}</span>
-                                                <span>{{ $msg->created_at?->format('M d, h:i A') }}</span>
+                                                <span>{{ $msg->created_at?->timezone('Asia/Manila')->format('M d, h:i A') }}</span>
                                             </div>
                                             <div class="whitespace-pre-line">{{ $msg->content }}</div>
                                         </div>
@@ -437,7 +464,7 @@
                                             <div class="max-w-[85%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed shadow-2xs bg-stone-900 text-stone-100 rounded-br-xs">
                                                 <div class="flex items-center justify-between gap-4 mb-1 text-[10px] text-amber-400">
                                                     <span class="font-semibold uppercase">áscents AI</span>
-                                                    <span>{{ $msg->created_at?->format('M d, h:i A') }}</span>
+                                                    <span>{{ $msg->created_at?->timezone('Asia/Manila')->format('M d, h:i A') }}</span>
                                                 </div>
                                                 <div class="whitespace-pre-line">{{ $seg['content'] }}</div>
                                             </div>
@@ -524,7 +551,7 @@
                             <div class="rounded-xl border border-stone-200 bg-stone-50/60 p-3.5">
                                 <dt class="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Last Activity</dt>
                                 <dd class="mt-1 text-stone-800">
-                                    {{ $selectedConversation->updated_at?->format('M d, Y h:i A') }}
+                                    {{ $selectedConversation->updated_at?->timezone('Asia/Manila')->format('M d, Y h:i A') }} PHT
                                 </dd>
                             </div>
                         </dl>

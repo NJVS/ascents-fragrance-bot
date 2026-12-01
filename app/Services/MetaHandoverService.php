@@ -16,11 +16,8 @@ class MetaHandoverService
      *
      * @return array{label_applied: bool}
      */
-    public function handOffToHumanInbox(
-        string $senderPsid,
-        string $platform = 'messenger',
-        string $reason = 'Human Takeover triggered by ascents AI'
-    ): array {
+    public function handOffToHumanInbox(string $senderPsid): array
+    {
         $result = [
             'label_applied' => false,
         ];
@@ -49,10 +46,8 @@ class MetaHandoverService
      *
      * @return array{label_removed: bool}
      */
-    public function resumeAiControl(
-        string $senderPsid,
-        string $reason = 'AI auto-responder resumed from admin dashboard'
-    ): array {
+    public function resumeAiControl(string $senderPsid): array
+    {
         $result = [
             'label_removed' => false,
         ];
