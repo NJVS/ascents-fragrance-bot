@@ -502,6 +502,7 @@ class ConversationMonitor extends Component
     public function closeThreadModal(): void
     {
         $this->showThreadModal = false;
+        $this->selectedConversationId = null;
         $this->profileSyncNotice = null;
         $this->threadSyncNotice = null;
     }

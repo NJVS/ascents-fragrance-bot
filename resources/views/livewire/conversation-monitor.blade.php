@@ -283,7 +283,7 @@
         @close="if ($wire.showThreadModal) $wire.closeThreadModal()"
         class="modern-dialog w-full max-w-2xl p-4"
     >
-        @if($selectedConversation)
+        @if($showThreadModal && $selectedConversation)
             @php
                 $modalDisplayName = $selectedConversation->display_name;
                 $modalInitials = collect(explode(' ', trim(ltrim($modalDisplayName, '@'))))
@@ -295,7 +295,7 @@
             <div
                 wire:key="thread-loader-{{ $selectedConversation->id }}"
                 wire:init="loadSelectedThread"
-                class="bg-white rounded-2xl border border-stone-200 shadow-2xl w-full overflow-hidden flex flex-col max-h-[85dvh]"
+                class="bg-white rounded-2xl border border-stone-200 shadow-2xl w-full overflow-hidden flex flex-col max-h-[calc(100dvh-3.5rem)]"
             >
                 <!-- Modal Header -->
                 <div class="px-6 py-4 border-b border-stone-200 bg-stone-50 flex items-center justify-between gap-4 shrink-0">
