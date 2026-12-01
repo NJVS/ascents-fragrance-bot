@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\ConversationThreadController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -42,4 +43,10 @@ Route::middleware('auth')->group(function () {
     Route::view('/team', 'team')->name('team');
     Route::view('/admins', 'team')->name('admins');
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
+
+    // Lightweight JSON endpoints for instant client-cached thread viewing (with AbortController support)
+    Route::get('/conversations/{conversation}/messages', [ConversationThreadController::class, 'show'])->name('conversations.messages');
+    Route::post('/conversations/{conversation}/sync-meta', [ConversationThreadController::class, 'syncMeta'])->name('conversations.sync-meta');
+    Route::post('/conversations/{conversation}/older-messages', [ConversationThreadController::class, 'olderMessages'])->name('conversations.older-messages');
+    Route::post('/conversations/{conversation}/sync-profile', [ConversationThreadController::class, 'syncProfile'])->name('conversations.sync-profile');
 });

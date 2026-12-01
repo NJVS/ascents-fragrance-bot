@@ -332,11 +332,6 @@ class MetaWebhookAndDashboardTest extends TestCase
                 ->assertSee('Camille Reyes')
                 ->assertDontSee('Maria Santos')
                 ->set('search', '')
-                ->call('selectConversation', $conversation->id)
-                ->assertSet('showThreadModal', true)
-                ->assertSet('modalTab', 'thread')
-                ->call('setModalTab', 'details')
-                ->assertSet('modalTab', 'details')
                 ->call('requestTakeoverConfirmation', $conversation->id)
                 ->assertSet('showTakeoverConfirmModal', true)
                 ->call('cancelTakeoverConfirmation')
@@ -345,10 +340,26 @@ class MetaWebhookAndDashboardTest extends TestCase
                 ->call('requestTakeoverConfirmation', $conversation->id)
                 ->call('confirmTakeoverToggle')
                 ->assertSet('showTakeoverConfirmModal', false)
-                ->call('closeThreadModal')
-                ->assertSet('showThreadModal', false);
+                ->assertDispatched('conversation-takeover-updated', id: $conversation->id, isPaused: ! $initialPaused);
 
             $this->assertSame(! $initialPaused, $conversation->fresh()->is_paused_for_human);
+
+            // Thread JSON endpoint requires authentication and returns latest messages cleanly
+            auth()->logout();
+            $this->get(route('conversations.messages', $conversation))
+                ->assertRedirect('/login');
+
+            $this->actingAs($admin)
+                ->getJson(route('conversations.messages', ['conversation' => $conversation, 'limit' => 10]))
+                ->assertOk()
+                ->assertJsonPath('conversation.id', $conversation->id)
+                ->assertJsonPath('conversation.is_paused_for_human', ! $initialPaused)
+                ->assertJsonStructure([
+                    'conversation' => ['id', 'display_name', 'initials', 'platform', 'sender_psid', 'is_paused_for_human', 'messages_count', 'last_activity'],
+                    'messages',
+                    'has_more',
+                    'older_url',
+                ]);
         }
 
         public function test_admin_management_adds_person_and_prevents_self_deletion(): void
@@ -1250,11 +1261,13 @@ REPLY;
             ], 200),
         ]);
 
-        Livewire::actingAs($user)
-            ->test(ConversationMonitor::class)
-            ->call('selectConversation', $conversation->id)
-            ->call('loadSelectedThread')
-            ->assertSet('threadSyncNotice', null);
+        $this->actingAs($user)
+            ->postJson(route('conversations.sync-meta', $conversation))
+            ->assertOk()
+            ->assertJsonPath('synced', true)
+            ->assertJsonPath('error', null)
+            ->assertJsonCount(3, 'messages')
+            ->assertJsonPath('messages.2.attachments.0.url', 'https://cdn.example.test/package.jpg');
 
         $ordered = $conversation->messages()->oldest('id')->get();
         $this->assertCount(3, $ordered);
@@ -1407,27 +1420,63 @@ REPLY;
             $msg->forceFill(['created_at' => $ts, 'updated_at' => $ts])->saveQuietly();
         }
 
-        // 2. Opening thread initially renders latest 10, backfills Instagram display name, and loads older messages on scroll
-        $component = Livewire::actingAs($admin)
-            ->test(ConversationMonitor::class)
-            ->call('selectConversation', $igConv->id)
-            ->assertViewHas('threadMessages', fn ($msgs) => $msgs->count() === 10 && $msgs->last()->content === 'IG message 11')
-            ->assertViewHas('hasMoreMessages', true)
-            ->call('loadSelectedThread')
-            ->assertViewHas('threadMessages', fn ($msgs) => $msgs->count() === 10 && $msgs->last()->content === 'Latest IG message 12')
-            ->call('loadOlderMessages')
-            ->assertViewHas('threadMessages', fn ($msgs) => $msgs->count() === 13 && $msgs->first()->content === 'Older Meta message 0')
-            ->assertViewHas('hasMoreMessages', false);
+        // 2. Fetching thread JSON returns latest 10 messages immediately from DB
+        $this->actingAs($admin)
+            ->getJson(route('conversations.messages', ['conversation' => $igConv, 'limit' => 10]))
+            ->assertOk()
+            ->assertJsonCount(10, 'messages')
+            ->assertJsonPath('messages.9.content', 'IG message 11')
+            ->assertJsonPath('has_more', true);
+
+        // Silent background Meta sync pulls newer message, backfills Instagram client_name, and returns older cursor
+        $syncResponse = $this->actingAs($admin)
+            ->postJson(route('conversations.sync-meta', $igConv))
+            ->assertOk()
+            ->assertJsonPath('synced', true)
+            ->assertJsonPath('error', null)
+            ->assertJsonCount(10, 'messages')
+            ->assertJsonPath('messages.9.content', 'Latest IG message 12')
+            ->assertJsonPath('conversation.client_name', 'lieneil')
+            ->assertJsonPath('has_more', true);
+
+        $oldestLoadedId = $syncResponse->json('messages.0.id');
+        $olderUrl = $syncResponse->json('older_url');
+        $this->assertNotNull($oldestLoadedId);
+        $this->assertNotNull($olderUrl);
+
+        // Scroll-to-top loads remaining DB + Meta cursor older messages strictly before oldestLoadedId
+        $this->actingAs($admin)
+            ->postJson(route('conversations.older-messages', $igConv), [
+                'before_id' => $oldestLoadedId,
+                'older_url' => $olderUrl,
+            ])
+            ->assertOk()
+            ->assertJsonCount(3, 'messages')
+            ->assertJsonPath('messages.0.content', 'Older Meta message 0')
+            ->assertJsonPath('messages.2.content', 'IG message 2')
+            ->assertJsonPath('has_more', false)
+            ->assertJsonPath('older_url', null)
+            ->assertJsonPath('total_count', 13)
+            ->assertJsonPath('error', null);
 
         // Instagram display name was backfilled while retaining client_name column
         $this->assertSame('lieneil', $igConv->fresh()->client_name);
 
         // 3. Reopening immediately uses the 3-minute cooldown and skips redundant Meta API calls
-        $component->call('closeThreadModal')
-            ->call('selectConversation', $igConv->id)
-            ->call('loadSelectedThread');
+        $this->actingAs($admin)
+            ->postJson(route('conversations.sync-meta', $igConv))
+            ->assertOk()
+            ->assertJsonPath('synced', false)
+            ->assertJsonPath('error', null);
 
         // Exact 6 HTTP calls total (me?fields=id, sync msg, sync ig, thread load, ig profile backfill, older cursor) — 0 extra on reopen!
         Http::assertSentCount(6);
+
+        // 4. Manual profile sync endpoint updates client details cleanly
+        $this->actingAs($admin)
+            ->postJson(route('conversations.sync-profile', $igConv))
+            ->assertOk()
+            ->assertJsonPath('conversation.client_name', 'lieneil')
+            ->assertJsonPath('conversation.client_username', '@neil.sagisi');
     }
 }
