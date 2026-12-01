@@ -32,7 +32,7 @@ class TemplateManager extends Component
     {
         return [
             'title' => ['required', 'string', 'max:255'],
-            'triggerTopic' => ['required', 'string', 'max:255'],
+            'triggerTopic' => ['required', 'string', 'max:1000'],
             'templateBody' => ['required', 'string', 'min:5'],
             'isActive' => ['boolean'],
         ];

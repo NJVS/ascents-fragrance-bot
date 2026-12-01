@@ -217,13 +217,13 @@ class ConversationMonitor extends Component
             ->latest('updated_at');
 
         if (trim($this->search) !== '') {
-            $rawTerm = trim($this->search);
-            $cleanUsernameTerm = ltrim($rawTerm, '@');
+            $rawNeedle = '%'.mb_strtolower(trim($this->search)).'%';
+            $cleanUsernameNeedle = '%'.mb_strtolower(ltrim(trim($this->search), '@')).'%';
 
-            $conversationsQuery->where(function ($query) use ($rawTerm, $cleanUsernameTerm) {
-                $query->where('client_name', 'like', "%{$rawTerm}%")
-                    ->orWhere('client_username', 'like', "%{$cleanUsernameTerm}%")
-                    ->orWhere('sender_psid', 'like', "%{$rawTerm}%");
+            $conversationsQuery->where(function ($query) use ($rawNeedle, $cleanUsernameNeedle) {
+                $query->whereRaw('LOWER(COALESCE(client_name, \'\')) LIKE ?', [$rawNeedle])
+                    ->orWhereRaw('LOWER(COALESCE(client_username, \'\')) LIKE ?', [$cleanUsernameNeedle])
+                    ->orWhereRaw('LOWER(COALESCE(sender_psid, \'\')) LIKE ?', [$rawNeedle]);
             });
         }
 
