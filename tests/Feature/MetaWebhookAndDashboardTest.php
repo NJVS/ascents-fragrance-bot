@@ -1308,4 +1308,126 @@ REPLY;
             $this->app['env'] = $originalEnv;
         }
     }
+
+    public function test_thread_modal_paginates_latest_10_messages_caches_meta_sync_and_caps_combined_sync_at_10(): void
+    {
+        Cache::forget('meta_connected_page_id');
+        Cache::forget('meta_ig_dev_limit_1');
+        $admin = User::firstOrFail();
+
+        // 1. Combined Messenger (10) + Instagram (1 newest) sync must strictly cap at 10 total
+        $messengerThreads = [];
+        for ($i = 1; $i <= 10; $i++) {
+            $messengerThreads[] = [
+                'id' => "t_msg_{$i}",
+                'updated_time' => sprintf('2026-12-01T08:%02d:00+0000', 50 - $i),
+                'participants' => [
+                    'data' => [
+                        ['id' => 'PAGE_ASCENTS_1', 'name' => 'Ascents Fragrance Bar'],
+                        ['id' => "PSID_CAP_{$i}", 'name' => "Messenger {$i}"],
+                    ],
+                ],
+                'messages' => ['data' => []],
+            ];
+        }
+
+        Http::fake([
+            'graph.facebook.com/v21.0/me?fields=id*' => Http::response(['id' => 'PAGE_ASCENTS_1'], 200),
+            'graph.facebook.com/v21.0/me/conversations*user_id=IGSID_NEIL*platform=instagram*' => Http::response([
+                'data' => [
+                    [
+                        'id' => 't_ig_neil',
+                        'updated_time' => '2026-12-01T09:00:00+0000',
+                        'participants' => [
+                            'data' => [
+                                ['id' => 'IG_ASCENTS_1', 'username' => 'ascents.fragrance'],
+                                ['id' => 'IGSID_NEIL', 'username' => 'neil.sagisi'],
+                            ],
+                        ],
+                        'messages' => [
+                            'data' => [
+                                ['message' => 'Latest IG message 12', 'from' => ['id' => 'IGSID_NEIL'], 'created_time' => '2026-12-01T09:00:00+0000'],
+                            ],
+                            'paging' => [
+                                'next' => 'https://graph.facebook.com/v21.0/t_ig_neil/messages?after=OLDER_CURSOR_1',
+                            ],
+                        ],
+                    ],
+                ],
+            ], 200),
+            'graph.facebook.com/v21.0/t_ig_neil/messages*after=OLDER_CURSOR_1*' => Http::response([
+                'data' => [
+                    ['message' => 'Older Meta message 0', 'from' => ['id' => 'IGSID_NEIL'], 'created_time' => '2026-11-29T08:00:00+0000'],
+                ],
+            ], 200),
+            'graph.facebook.com/v21.0/IGSID_NEIL*' => Http::response([
+                'name' => 'lieneil',
+                'username' => 'neil.sagisi',
+            ], 200),
+            'graph.facebook.com/v21.0/me/conversations*platform=instagram*' => Http::response([
+                'data' => [
+                    [
+                        'id' => 't_ig_neil',
+                        'updated_time' => '2026-12-01T09:00:00+0000',
+                        'participants' => [
+                            'data' => [
+                                ['id' => 'IG_ASCENTS_1', 'username' => 'ascents.fragrance'],
+                                ['id' => 'IGSID_NEIL', 'username' => 'neil.sagisi'],
+                            ],
+                        ],
+                    ],
+                ],
+            ], 200),
+            'graph.facebook.com/v21.0/me/conversations*' => Http::response([
+                'data' => $messengerThreads,
+                'paging' => ['next' => 'https://graph.facebook.com/v21.0/me/conversations?after=NEXT_10'],
+            ], 200),
+        ]);
+
+        Livewire::actingAs($admin)
+            ->test(ConversationMonitor::class)
+            ->call('syncFromMetaInbox')
+            ->assertSee('Loaded latest 10 conversation(s). Click Next to load 10 more.');
+
+        $this->assertSame(10, Conversation::count());
+
+        // Instagram thread was newest so it is included in the top 10 (initially client_name is null)
+        $igConv = Conversation::where('sender_psid', 'IGSID_NEIL')->firstOrFail();
+        $this->assertNull($igConv->client_name);
+        $this->assertSame('neil.sagisi', $igConv->client_username);
+
+        // Seed 11 local messages so opening initially shows ONLY latest 10
+        for ($m = 1; $m <= 11; $m++) {
+            $msg = $igConv->messages()->create([
+                'role' => $m % 2 === 0 ? 'model' : 'user',
+                'content' => "IG message {$m}",
+            ]);
+            $ts = sprintf('2026-12-01 08:%02d:00', $m);
+            $msg->timestamps = false;
+            $msg->forceFill(['created_at' => $ts, 'updated_at' => $ts])->saveQuietly();
+        }
+
+        // 2. Opening thread initially renders latest 10, backfills Instagram display name, and loads older messages on scroll
+        $component = Livewire::actingAs($admin)
+            ->test(ConversationMonitor::class)
+            ->call('selectConversation', $igConv->id)
+            ->assertViewHas('threadMessages', fn ($msgs) => $msgs->count() === 10 && $msgs->last()->content === 'IG message 11')
+            ->assertViewHas('hasMoreMessages', true)
+            ->call('loadSelectedThread')
+            ->assertViewHas('threadMessages', fn ($msgs) => $msgs->count() === 10 && $msgs->last()->content === 'Latest IG message 12')
+            ->call('loadOlderMessages')
+            ->assertViewHas('threadMessages', fn ($msgs) => $msgs->count() === 13 && $msgs->first()->content === 'Older Meta message 0')
+            ->assertViewHas('hasMoreMessages', false);
+
+        // Instagram display name was backfilled while retaining client_name column
+        $this->assertSame('lieneil', $igConv->fresh()->client_name);
+
+        // 3. Reopening immediately uses the 3-minute cooldown and skips redundant Meta API calls
+        $component->call('closeThreadModal')
+            ->call('selectConversation', $igConv->id)
+            ->call('loadSelectedThread');
+
+        // Exact 6 HTTP calls total (me?fields=id, sync msg, sync ig, thread load, ig profile backfill, older cursor) — 0 extra on reopen!
+        Http::assertSentCount(6);
+    }
 }

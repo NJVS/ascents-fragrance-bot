@@ -155,9 +155,10 @@
                 class="p-4 transition hover:bg-stone-50/80 {{ $isSelected ? 'bg-amber-50/40 border-l-4 border-l-amber-600' : '' }}"
             >
                 <div class="flex items-start justify-between gap-4">
-                    <!-- Clickable Client & Message Area (Opens Modal) -->
+                    <!-- Clickable Client & Message Area (Opens Modal Instantly) -->
                     <button
                         type="button"
+                        x-on:click="window.dispatchEvent(new CustomEvent('open-thread-preview', { detail: { id: {{ $conversation->id }}, name: @js($displayName), initials: @js($initials ?: 'C') } }))"
                         wire:click="selectConversation({{ $conversation->id }})"
                         class="flex-1 text-left flex items-start gap-3.5 cursor-pointer group"
                     >
@@ -302,9 +303,26 @@
         id="conversation-thread-dialog"
         aria-labelledby="thread-modal-title"
         closedby="any"
-        x-data
-        x-effect="$wire.showThreadModal ? ($el.open || $el.showModal()) : ($el.open && $el.close())"
-        @close="if ($wire.showThreadModal) $wire.closeThreadModal()"
+        x-data="{
+            previewId: null,
+            previewName: '',
+            previewInitials: 'C',
+            openDialog() {
+                if (!this.$el.open) {
+                    this.$el.showModal();
+                }
+            },
+            closeDialog() {
+                this.previewId = null;
+                if (this.$el.open) {
+                    this.$el.close();
+                }
+            }
+        }"
+        @open-thread-preview.window="previewId = $event.detail.id; previewName = $event.detail.name; previewInitials = $event.detail.initials; openDialog()"
+        @open-thread-dialog.window="previewId = null; openDialog()"
+        x-effect="if ($wire.showThreadModal && $wire.selectedConversationId) { openDialog(); } else if (!previewId && !$wire.showThreadModal && $el.open) { $el.close(); }"
+        @close="previewId = null; if ($wire.showThreadModal) $wire.closeThreadModal()"
         class="modern-dialog w-full max-w-2xl p-4"
     >
         @if($showThreadModal && $selectedConversation)
@@ -317,6 +335,7 @@
                     ->implode('');
             @endphp
             <div
+                x-show="previewId === null || previewId === {{ $selectedConversation->id }}"
                 wire:key="thread-loader-{{ $selectedConversation->id }}"
                 wire:init="loadSelectedThread"
                 class="bg-white rounded-2xl border border-stone-200 shadow-2xl w-full overflow-hidden flex flex-col max-h-[calc(100dvh-3.5rem)]"
@@ -356,9 +375,7 @@
                     <button
                         type="button"
                         autofocus
-                        command="close"
-                        commandfor="conversation-thread-dialog"
-                        wire:click="closeThreadModal"
+                        x-on:click="closeDialog()"
                         aria-label="Close conversation modal"
                         class="text-stone-500 hover:text-stone-800 text-lg leading-none px-1.5 py-1 cursor-pointer shrink-0"
                     >
@@ -378,8 +395,8 @@
                     wire:target="loadSelectedThread"
                     class="px-6 py-2 bg-stone-100/90 border-b border-stone-200 text-xs font-medium text-stone-600 items-center gap-2 shrink-0"
                 >
-                    <progress aria-label="Loading thread messages" class="loading-spinner text-amber-600"></progress>
-                    <span>Loading latest messages from Meta...</span>
+                    <progress aria-label="Checking latest messages from Meta" class="loading-spinner text-amber-600"></progress>
+                    <span>Checking latest messages from Meta...</span>
                 </div>
 
                 <!-- Modal Tabs: Thread & Details -->
@@ -418,18 +435,68 @@
                     </button>
                 </div>
 
-                <!-- Tab 1: Thread Messages -->
+                <!-- Tab 1: Thread Messages (Latest 10 + Auto-Load Older on Scroll Top) -->
                 <div
+                    wire:key="thread-scroller-{{ $selectedConversation->id }}"
                     role="tabpanel"
                     aria-labelledby="modal-tab-thread"
+                    data-has-more="{{ $hasMoreMessages ? '1' : '0' }}"
                     @if($modalTab !== 'thread') hidden="until-found" @else tabindex="0" @endif
-                    x-data
-                    x-init="$nextTick(() => { $el.scrollTop = $el.scrollHeight; })"
-                    x-on:thread-messages-loaded.window="$nextTick(() => { $el.scrollTop = $el.scrollHeight; })"
+                    x-data="{
+                        loadingOlder: false,
+                        scrollToBottom() {
+                            this.$nextTick(() => {
+                                this.$el.scrollTop = this.$el.scrollHeight;
+                            });
+                        },
+                        async loadOlder() {
+                            if (this.loadingOlder || this.$el.dataset.hasMore !== '1') {
+                                return;
+                            }
+                            this.loadingOlder = true;
+                            const prevHeight = this.$el.scrollHeight;
+                            try {
+                                await $wire.loadOlderMessages();
+                                this.$nextTick(() => {
+                                    const delta = this.$el.scrollHeight - prevHeight;
+                                    if (delta > 0) {
+                                        this.$el.scrollTop += delta;
+                                    }
+                                });
+                            } finally {
+                                this.loadingOlder = false;
+                            }
+                        },
+                        maybeLoadOlder() {
+                            if (this.$el.scrollTop <= 24) {
+                                this.loadOlder();
+                            }
+                        }
+                    }"
+                    x-init="scrollToBottom()"
+                    x-on:thread-messages-loaded.window="scrollToBottom()"
+                    @scroll.passive="maybeLoadOlder()"
                     class="flex-1 overflow-y-auto custom-scroller bg-stone-50/70 focus:outline-none"
                 >
                     <div class="p-6 space-y-3">
-                        @forelse($selectedConversation->messages as $msg)
+                        @if($hasMoreMessages)
+                            <div class="flex items-center justify-center pb-1">
+                                <button
+                                    type="button"
+                                    x-on:click="loadOlder()"
+                                    :disabled="loadingOlder"
+                                    class="inline-flex items-center gap-1.5 rounded-full border border-stone-200 bg-white hover:bg-stone-50 disabled:opacity-60 px-3 py-1 text-[11px] font-medium text-stone-500 transition cursor-pointer"
+                                >
+                                    <progress x-show="loadingOlder" aria-label="Loading older messages" class="loading-spinner text-amber-600"></progress>
+                                    <span x-show="!loadingOlder">Scroll up or click to load older messages</span>
+                                    <span x-show="loadingOlder">Loading older messages...</span>
+                                </button>
+                            </div>
+                        @elseif($threadMessages->isNotEmpty())
+                            <p class="text-[11px] text-stone-400 text-center pb-1">Beginning of conversation</p>
+                        @endif
+
+                        @forelse($threadMessages as $msg)
                             @php $msgAttachments = is_array($msg->attachments) ? $msg->attachments : []; @endphp
                             @if($msg->role === 'user')
                                 <div class="flex flex-col items-start gap-1.5">
@@ -590,9 +657,7 @@
 
                             <button
                                 type="button"
-                                command="close"
-                                commandfor="conversation-thread-dialog"
-                                wire:click="closeThreadModal"
+                                x-on:click="closeDialog()"
                                 class="rounded-xl bg-stone-900 hover:bg-stone-800 px-4 py-2 text-xs font-semibold text-white transition cursor-pointer"
                             >
                                 Close
@@ -602,6 +667,35 @@
                 </div>
             </div>
         @endif
+
+        <!-- Instant 0ms Loading Preview while Livewire fetches the selected thread -->
+        <div
+            x-show="previewId !== null && (!@js((bool) ($showThreadModal && $selectedConversation)) || previewId !== @js($selectedConversation?->id))"
+            x-cloak
+            class="bg-white rounded-2xl border border-stone-200 shadow-2xl w-full overflow-hidden flex flex-col"
+        >
+            <div class="px-6 py-4 border-b border-stone-200 bg-stone-50 flex items-center justify-between gap-4">
+                <div class="flex items-center gap-3.5 min-w-0">
+                    <div class="w-10 h-10 rounded-full bg-stone-900 text-amber-400 flex items-center justify-center font-semibold text-xs shrink-0" aria-hidden="true" x-text="previewInitials || 'C'"></div>
+                    <div class="min-w-0">
+                        <p class="text-sm font-bold text-stone-900 truncate" x-text="previewName || 'Loading thread...'"></p>
+                        <p class="text-[11px] text-stone-500 mt-0.5">Opening conversation...</p>
+                    </div>
+                </div>
+                <button
+                    type="button"
+                    x-on:click="closeDialog()"
+                    aria-label="Close conversation modal"
+                    class="text-stone-500 hover:text-stone-800 text-lg leading-none px-1.5 py-1 cursor-pointer shrink-0"
+                >
+                    &times;
+                </button>
+            </div>
+            <div class="px-6 py-12 flex items-center justify-center gap-2.5 text-xs font-medium text-stone-500 bg-stone-50/70">
+                <progress aria-label="Loading conversation" class="loading-spinner text-amber-600"></progress>
+                <span>Loading latest 10 messages...</span>
+            </div>
+        </div>
     </dialog>
 
     <!-- Native <dialog> Confirmation Modal for Human Takeover Toggle -->

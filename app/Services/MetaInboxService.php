@@ -12,7 +12,8 @@ use Throwable;
 class MetaInboxService
 {
     /**
-     * Sync latest 10 Messenger threads + available Instagram DM threads.
+     * Sync strictly the latest 10 conversations combined across Messenger + Instagram,
+     * sorted newest-first by updated_time.
      *
      * @return array{count: int, next_url: ?string, notice: string}
      */
@@ -29,61 +30,94 @@ class MetaInboxService
             $pageId = $this->resolveMetaPageId($pageAccessToken, $graphVersion);
             $url = "https://graph.facebook.com/{$graphVersion}/me/conversations";
 
-            $batch = $this->fetchAndImportMetaPage($url, [
+            $msgPage = $this->fetchRawMetaPage($url, [
                 'fields' => 'participants,updated_time,messages.limit(1){message,from,to,created_time,attachments{mime_type,name,image_data,file_url}}',
                 'limit' => 10,
-            ], $pageAccessToken, $pageId, 'messenger', 15);
+            ], $pageAccessToken, 15);
 
-            if ($batch['error'] !== null) {
-                return ['count' => 0, 'next_url' => null, 'notice' => "Meta Sync notice: {$batch['error']}"];
+            if ($msgPage['error'] !== null) {
+                return ['count' => 0, 'next_url' => null, 'notice' => "Meta Sync notice: {$msgPage['error']}"];
             }
 
-            $igLoaded = 0;
+            $combined = [];
+            foreach ($msgPage['threads'] as $thread) {
+                $combined[] = ['platform' => 'messenger', 'thread' => $thread];
+            }
+
+            // Also fetch Instagram DM candidates without blocking Messenger if IG is in Development Mode
             try {
                 $igLimit = Cache::has('meta_ig_dev_limit_1') ? 1 : 10;
                 $igTimeout = $igLimit === 1 ? 12 : 6;
 
                 try {
-                    $igBatch = $this->fetchAndImportMetaPage($url, [
+                    $igPage = $this->fetchRawMetaPage($url, [
                         'platform' => 'instagram',
                         'fields' => 'participants,updated_time',
                         'limit' => $igLimit,
-                    ], $pageAccessToken, $pageId, 'instagram', $igTimeout);
+                    ], $pageAccessToken, $igTimeout);
                 } catch (Throwable $e) {
                     if ($igLimit > 1 && str_contains($e->getMessage(), 'timed out')) {
                         Cache::put('meta_ig_dev_limit_1', true, now()->addMinutes(30));
-                        $igBatch = $this->fetchAndImportMetaPage($url, [
+                        $igPage = $this->fetchRawMetaPage($url, [
                             'platform' => 'instagram',
                             'fields' => 'participants,updated_time',
                             'limit' => 1,
-                        ], $pageAccessToken, $pageId, 'instagram', 12);
+                        ], $pageAccessToken, 12);
                     } else {
                         throw $e;
                     }
                 }
 
-                if ($igBatch['error'] === null) {
-                    $igLoaded = $igBatch['count'];
+                if ($igPage['error'] === null) {
+                    foreach ($igPage['threads'] as $thread) {
+                        $combined[] = ['platform' => 'instagram', 'thread' => $thread];
+                    }
                 }
             } catch (Throwable) {
                 // Keep Messenger sync successful even if Instagram is unavailable
             }
 
-            $totalLoaded = $batch['count'] + $igLoaded;
+            // Sort combined Messenger + Instagram threads newest-first and strictly import at most 10
+            usort($combined, function (array $a, array $b): int {
+                $timeA = ! empty($a['thread']['updated_time']) ? strtotime((string) $a['thread']['updated_time']) : 0;
+                $timeB = ! empty($b['thread']['updated_time']) ? strtotime((string) $b['thread']['updated_time']) : 0;
 
-            if ($totalLoaded === 0) {
+                return $timeB <=> $timeA;
+            });
+
+            $topTen = array_slice($combined, 0, 10);
+            $importedCount = 0;
+
+            foreach ($topTen as $item) {
+                $customer = $this->extractCustomerParticipant($item['thread'], $pageId);
+                if (! $customer) {
+                    continue;
+                }
+
+                $conversation = $this->upsertMetaConversation(
+                    $customer['id'],
+                    $customer['name'],
+                    $item['thread']['updated_time'] ?? null,
+                    $item['platform'],
+                    $customer['username']
+                );
+                $this->importRawMessages($conversation, data_get($item['thread'], 'messages.data', []), $pageId);
+                $importedCount++;
+            }
+
+            if ($importedCount === 0) {
                 return [
                     'count' => 0,
-                    'next_url' => $batch['next_url'],
+                    'next_url' => $msgPage['next_url'],
                     'notice' => 'No existing conversations were returned by Meta Graph API.',
                 ];
             }
 
-            $notice = $batch['next_url']
-                ? "Loaded latest {$totalLoaded} conversation(s). Click Next to load 10 more."
-                : "Loaded {$totalLoaded} conversation(s) from Meta Business Suite Inbox.";
+            $notice = $msgPage['next_url']
+                ? "Loaded latest {$importedCount} conversation(s). Click Next to load 10 more."
+                : "Loaded {$importedCount} conversation(s) from Meta Business Suite Inbox.";
 
-            return ['count' => $totalLoaded, 'next_url' => $batch['next_url'], 'notice' => $notice];
+            return ['count' => $importedCount, 'next_url' => $msgPage['next_url'], 'notice' => $notice];
         } catch (Throwable $e) {
             return ['count' => 0, 'next_url' => null, 'notice' => 'Meta Inbox sync failed: '.$e->getMessage()];
         }
@@ -288,15 +322,31 @@ class MetaInboxService
     }
 
     /**
-     * Lazy-load full message history and fresh image URLs for one conversation thread.
+     * Lazy-load the latest 10 messages (and fresh image URLs) for one conversation thread.
+     * Uses a 3-minute cooldown cache when local messages already exist to avoid redundant Meta calls.
+     *
+     * @return array{error: ?string, older_url: ?string, synced: bool}
      */
-    public function loadConversationThread(Conversation $conversation): ?string
+    public function loadConversationThread(Conversation $conversation, bool $force = false): array
     {
         $pageAccessToken = $this->pageAccessToken();
         $graphVersion = $this->graphVersion();
+        $olderCacheKey = "meta_thread_older_url:{$conversation->id}";
+        $syncedCacheKey = "meta_thread_synced:{$conversation->id}";
 
         if ($pageAccessToken === null) {
-            return null;
+            return ['error' => null, 'older_url' => null, 'synced' => false];
+        }
+
+        $localCount = $conversation->messages()->count();
+        if (! $force && $localCount > 1 && Cache::has($syncedCacheKey)) {
+            $cachedOlderUrl = Cache::get($olderCacheKey);
+
+            return [
+                'error' => null,
+                'older_url' => is_string($cachedOlderUrl) && $cachedOlderUrl !== '' ? $cachedOlderUrl : null,
+                'synced' => false,
+            ];
         }
 
         try {
@@ -304,7 +354,7 @@ class MetaInboxService
 
             $queryParams = [
                 'user_id' => $conversation->sender_psid,
-                'fields' => 'participants,updated_time,messages.limit(25){message,from,to,created_time,attachments{mime_type,name,image_data,file_url}}',
+                'fields' => 'participants,updated_time,messages.limit(10){message,from,to,created_time,attachments{mime_type,name,image_data,file_url}}',
             ];
 
             if ($conversation->platform === 'instagram') {
@@ -318,12 +368,12 @@ class MetaInboxService
             if (! $response->successful()) {
                 $errorMsg = data_get($response->json(), 'error.message', 'HTTP '.$response->status());
 
-                return "Could not load latest messages from Meta: {$errorMsg}";
+                return ['error' => "Could not load latest messages from Meta: {$errorMsg}", 'older_url' => null, 'synced' => false];
             }
 
             $thread = data_get($response->json(), 'data.0');
             if (! is_array($thread)) {
-                return null;
+                return ['error' => null, 'older_url' => null, 'synced' => false];
             }
 
             $customer = $this->extractCustomerParticipant($thread, $pageId);
@@ -331,11 +381,74 @@ class MetaInboxService
                 $conversation->update(['client_name' => $customer['name']]);
             }
 
+            // Backfill Instagram display name when participants list only returned username
+            if ($conversation->platform === 'instagram' && trim((string) $conversation->client_name) === '') {
+                $this->syncClientProfile($conversation);
+            }
+
             $this->importRawMessages($conversation, data_get($thread, 'messages.data', []), $pageId);
 
-            return null;
+            $olderUrl = trim((string) data_get($thread, 'messages.paging.next', ''));
+            $olderUrl = $olderUrl !== '' ? $olderUrl : null;
+
+            Cache::put($syncedCacheKey, true, now()->addMinutes(3));
+            if ($olderUrl !== null) {
+                Cache::put($olderCacheKey, $olderUrl, now()->addMinutes(10));
+            } else {
+                Cache::forget($olderCacheKey);
+            }
+
+            return ['error' => null, 'older_url' => $olderUrl, 'synced' => true];
         } catch (Throwable $e) {
-            return 'Could not load latest messages from Meta: '.$e->getMessage();
+            return ['error' => 'Could not load latest messages from Meta: '.$e->getMessage(), 'older_url' => null, 'synced' => false];
+        }
+    }
+
+    /**
+     * Fetch the next 10 older messages from Meta's messages.paging.next cursor when scrolling to the top.
+     *
+     * @return array{count: int, older_url: ?string, error: ?string}
+     */
+    public function loadOlderThreadMessages(Conversation $conversation, string $olderUrl): array
+    {
+        $pageAccessToken = $this->pageAccessToken();
+        $graphVersion = $this->graphVersion();
+        $olderCacheKey = "meta_thread_older_url:{$conversation->id}";
+
+        if ($pageAccessToken === null || trim($olderUrl) === '') {
+            return ['count' => 0, 'older_url' => null, 'error' => null];
+        }
+
+        try {
+            $pageId = $this->resolveMetaPageId($pageAccessToken, $graphVersion);
+            $response = Http::withToken($pageAccessToken)->timeout(15)->get($olderUrl);
+
+            if (! $response->successful()) {
+                $errorMsg = data_get($response->json(), 'error.message', 'HTTP '.$response->status());
+
+                return ['count' => 0, 'older_url' => null, 'error' => "Could not load older messages: {$errorMsg}"];
+            }
+
+            $payload = $response->json();
+            $rawMessages = data_get($payload, 'data', []);
+            $this->importRawMessages($conversation, $rawMessages, $pageId);
+
+            $nextOlderUrl = trim((string) data_get($payload, 'paging.next', ''));
+            $nextOlderUrl = $nextOlderUrl !== '' ? $nextOlderUrl : null;
+
+            if ($nextOlderUrl !== null) {
+                Cache::put($olderCacheKey, $nextOlderUrl, now()->addMinutes(10));
+            } else {
+                Cache::forget($olderCacheKey);
+            }
+
+            return [
+                'count' => is_array($rawMessages) ? count($rawMessages) : 0,
+                'older_url' => $nextOlderUrl,
+                'error' => null,
+            ];
+        } catch (Throwable $e) {
+            return ['count' => 0, 'older_url' => $olderUrl, 'error' => 'Could not load older messages: '.$e->getMessage()];
         }
     }
 
@@ -429,6 +542,38 @@ class MetaInboxService
     }
 
     /**
+     * @return array{threads: array<int, array<string, mixed>>, next_url: ?string, error: ?string}
+     */
+    protected function fetchRawMetaPage(
+        string $url,
+        array $queryParams,
+        string $pageAccessToken,
+        int $timeoutSeconds = 15
+    ): array {
+        $response = empty($queryParams)
+            ? Http::withToken($pageAccessToken)->timeout($timeoutSeconds)->get($url)
+            : Http::withToken($pageAccessToken)->timeout($timeoutSeconds)->get($url, $queryParams);
+
+        if (! $response->successful()) {
+            return [
+                'threads' => [],
+                'next_url' => null,
+                'error' => (string) data_get($response->json(), 'error.message', 'Unable to fetch conversations from Meta Graph API.'),
+            ];
+        }
+
+        $payload = $response->json();
+        $threads = data_get($payload, 'data', []);
+        $nextUrl = trim((string) data_get($payload, 'paging.next', ''));
+
+        return [
+            'threads' => is_array($threads) ? $threads : [],
+            'next_url' => $nextUrl !== '' ? $nextUrl : null,
+            'error' => null,
+        ];
+    }
+
+    /**
      * @return array{count: int, next_url: ?string, error: ?string}
      */
     protected function fetchAndImportMetaPage(
@@ -439,47 +584,39 @@ class MetaInboxService
         string $platform = 'messenger',
         int $timeoutSeconds = 15
     ): array {
-        $response = empty($queryParams)
-            ? Http::withToken($pageAccessToken)->timeout($timeoutSeconds)->get($url)
-            : Http::withToken($pageAccessToken)->timeout($timeoutSeconds)->get($url, $queryParams);
+        $page = $this->fetchRawMetaPage($url, $queryParams, $pageAccessToken, $timeoutSeconds);
 
-        if (! $response->successful()) {
+        if ($page['error'] !== null) {
             return [
                 'count' => 0,
                 'next_url' => null,
-                'error' => (string) data_get($response->json(), 'error.message', 'Unable to fetch conversations from Meta Graph API.'),
+                'error' => $page['error'],
             ];
         }
 
-        $payload = $response->json();
-        $threads = data_get($payload, 'data', []);
         $syncedCount = 0;
 
-        if (is_array($threads)) {
-            foreach ($threads as $thread) {
-                $customer = $this->extractCustomerParticipant($thread, $pageId);
-                if (! $customer) {
-                    continue;
-                }
-
-                $conversation = $this->upsertMetaConversation(
-                    $customer['id'],
-                    $customer['name'],
-                    $thread['updated_time'] ?? null,
-                    $platform,
-                    $customer['username']
-                );
-                $this->importRawMessages($conversation, data_get($thread, 'messages.data', []), $pageId);
-
-                $syncedCount++;
+        foreach ($page['threads'] as $thread) {
+            $customer = $this->extractCustomerParticipant($thread, $pageId);
+            if (! $customer) {
+                continue;
             }
-        }
 
-        $nextUrl = trim((string) data_get($payload, 'paging.next', ''));
+            $conversation = $this->upsertMetaConversation(
+                $customer['id'],
+                $customer['name'],
+                $thread['updated_time'] ?? null,
+                $platform,
+                $customer['username']
+            );
+            $this->importRawMessages($conversation, data_get($thread, 'messages.data', []), $pageId);
+
+            $syncedCount++;
+        }
 
         return [
             'count' => $syncedCount,
-            'next_url' => $nextUrl !== '' ? $nextUrl : null,
+            'next_url' => $page['next_url'],
             'error' => null,
         ];
     }

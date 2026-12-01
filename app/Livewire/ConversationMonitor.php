@@ -5,6 +5,9 @@ namespace App\Livewire;
 use App\Models\Conversation;
 use App\Services\MetaHandoverService;
 use App\Services\MetaInboxService;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Collection;
+use Livewire\Attributes\Computed;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -17,6 +20,10 @@ class ConversationMonitor extends Component
     public bool $showThreadModal = false;
 
     public string $modalTab = 'thread';
+
+    public int $messagesLimit = 10;
+
+    public ?string $metaOlderMessagesUrl = null;
 
     public ?int $pendingTakeoverConversationId = null;
 
@@ -56,6 +63,67 @@ class ConversationMonitor extends Component
         $this->resetPage();
     }
 
+    #[Computed]
+    public function conversations(): LengthAwarePaginator
+    {
+        return $this->buildConversationsQuery()
+            ->with('latestMessage')
+            ->withCount('messages')
+            ->latest('updated_at')
+            ->paginate(10);
+    }
+
+    #[Computed]
+    public function selectedConversation(): ?Conversation
+    {
+        if (! $this->selectedConversationId) {
+            return null;
+        }
+
+        return Conversation::withCount('messages')->find($this->selectedConversationId);
+    }
+
+    /**
+     * Fetch ONLY the latest $messagesLimit messages in chronological order (oldest -> newest).
+     *
+     * @return Collection<int, \App\Models\Message>
+     */
+    #[Computed]
+    public function threadMessages(): Collection
+    {
+        if (! $this->selectedConversationId) {
+            return new Collection;
+        }
+
+        return Conversation::find($this->selectedConversationId)
+            ?->messages()
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->take($this->messagesLimit)
+            ->get()
+            ->reverse()
+            ->values() ?? new Collection;
+    }
+
+    #[Computed]
+    public function hasMoreMessages(): bool
+    {
+        $selected = $this->selectedConversation;
+        if (! $selected) {
+            return false;
+        }
+
+        return $selected->messages_count > $this->messagesLimit || $this->metaOlderMessagesUrl !== null;
+    }
+
+    #[Computed]
+    public function pendingTakeoverConversation(): ?Conversation
+    {
+        return $this->pendingTakeoverConversationId
+            ? Conversation::find($this->pendingTakeoverConversationId)
+            : null;
+    }
+
     public function syncFromMetaInbox(MetaInboxService $metaInbox): void
     {
         $result = $metaInbox->syncLatestInbox();
@@ -64,20 +132,24 @@ class ConversationMonitor extends Component
         $this->metaNextPagePlatform = 'messenger';
         $this->inboxSyncNotice = $result['notice'];
         $this->resetPage();
+        unset($this->conversations);
     }
 
     public function goToNextPage(MetaInboxService $metaInbox): void
     {
-        $currentPaginator = $this->buildConversationsQuery()->paginate(10);
+        // Lightweight single COUNT(*) check instead of running full paginate() twice per click
+        $totalLoaded = $this->buildConversationsQuery()->count();
+        $hasMoreLocalPages = $totalLoaded > ((int) $this->getPage() * 10);
 
-        if (! $currentPaginator->hasMorePages() && trim($this->search) !== '' && $this->metaSearchNextUrl) {
+        if (! $hasMoreLocalPages && trim($this->search) !== '' && $this->metaSearchNextUrl) {
             $this->searchNextMetaBatch($metaInbox, resetToFirstPage: false);
             $this->nextPage();
+            unset($this->conversations);
 
             return;
         }
 
-        if (! $currentPaginator->hasMorePages() && $this->metaNextPageUrl && trim($this->search) === '') {
+        if (! $hasMoreLocalPages && $this->metaNextPageUrl && trim($this->search) === '') {
             $result = $metaInbox->fetchNextInboxPage($this->metaNextPageUrl, $this->metaNextPagePlatform);
             $this->metaNextPageUrl = $result['next_url'];
 
@@ -87,6 +159,7 @@ class ConversationMonitor extends Component
         }
 
         $this->nextPage();
+        unset($this->conversations);
     }
 
     public function searchMetaInbox(MetaInboxService $metaInbox): void
@@ -100,6 +173,7 @@ class ConversationMonitor extends Component
         $this->metaSearchNextUrl = $result['next_url'];
         $this->inboxSyncNotice = $result['notice'];
         $this->resetPage();
+        unset($this->conversations);
     }
 
     public function searchNextMetaBatch(MetaInboxService $metaInbox, bool $resetToFirstPage = false): void
@@ -116,23 +190,34 @@ class ConversationMonitor extends Component
         if ($resetToFirstPage) {
             $this->resetPage();
         }
+        unset($this->conversations);
     }
 
     public function selectConversation(int $conversationId): void
     {
         $this->selectedConversationId = $conversationId;
         $this->modalTab = 'thread';
+        $this->messagesLimit = 10;
+        $this->metaOlderMessagesUrl = null;
         $this->profileSyncNotice = null;
         $this->threadSyncNotice = null;
         $this->showThreadModal = true;
+
+        unset($this->selectedConversation, $this->threadMessages, $this->hasMoreMessages);
+        $this->dispatch('open-thread-dialog');
+        $this->dispatch('thread-messages-loaded');
     }
 
     public function closeThreadModal(): void
     {
         $this->showThreadModal = false;
         $this->selectedConversationId = null;
+        $this->messagesLimit = 10;
+        $this->metaOlderMessagesUrl = null;
         $this->profileSyncNotice = null;
         $this->threadSyncNotice = null;
+
+        unset($this->selectedConversation, $this->threadMessages, $this->hasMoreMessages);
     }
 
     public function loadSelectedThread(MetaInboxService $metaInbox): void
@@ -148,14 +233,50 @@ class ConversationMonitor extends Component
             return;
         }
 
-        $errorNotice = $metaInbox->loadConversationThread($conversation);
-        if ($errorNotice !== null) {
-            $this->threadSyncNotice = $errorNotice;
+        $result = $metaInbox->loadConversationThread($conversation);
+        $this->metaOlderMessagesUrl = $result['older_url'];
+
+        if ($result['error'] !== null) {
+            $this->threadSyncNotice = $result['error'];
 
             return;
         }
 
-        $this->dispatch('thread-messages-loaded');
+        if ($result['synced']) {
+            unset($this->selectedConversation, $this->threadMessages, $this->hasMoreMessages, $this->conversations);
+            $this->dispatch('thread-messages-loaded');
+        }
+    }
+
+    /**
+     * Load the next 10 older messages when the user scrolls to the top of the thread modal.
+     * Uses local DB first, then lazily pulls older pages from Meta's messages.paging.next cursor.
+     */
+    public function loadOlderMessages(MetaInboxService $metaInbox): void
+    {
+        if (! $this->selectedConversationId) {
+            return;
+        }
+
+        $conversation = Conversation::withCount('messages')->find($this->selectedConversationId);
+        if (! $conversation) {
+            return;
+        }
+
+        $nextLimit = $this->messagesLimit + 10;
+
+        // If local DB does not have enough older messages yet and Meta has an older cursor, fetch 10 more from Meta
+        if ($conversation->messages_count < $nextLimit && $this->metaOlderMessagesUrl) {
+            $result = $metaInbox->loadOlderThreadMessages($conversation, $this->metaOlderMessagesUrl);
+            $this->metaOlderMessagesUrl = $result['older_url'];
+
+            if ($result['error'] !== null) {
+                $this->threadSyncNotice = $result['error'];
+            }
+        }
+
+        $this->messagesLimit = $nextLimit;
+        unset($this->selectedConversation, $this->threadMessages, $this->hasMoreMessages);
     }
 
     public function setModalTab(string $tab): void
@@ -169,12 +290,14 @@ class ConversationMonitor extends Component
     {
         $this->pendingTakeoverConversationId = $conversationId;
         $this->showTakeoverConfirmModal = true;
+        unset($this->pendingTakeoverConversation);
     }
 
     public function cancelTakeoverConfirmation(): void
     {
         $this->showTakeoverConfirmModal = false;
         $this->pendingTakeoverConversationId = null;
+        unset($this->pendingTakeoverConversation);
     }
 
     public function confirmTakeoverToggle(MetaHandoverService $handoverService): void
@@ -185,6 +308,7 @@ class ConversationMonitor extends Component
 
         $this->showTakeoverConfirmModal = false;
         $this->pendingTakeoverConversationId = null;
+        unset($this->pendingTakeoverConversation);
     }
 
     public function toggleHumanTakeover(int $conversationId, ?MetaHandoverService $handoverService = null): void
@@ -202,28 +326,29 @@ class ConversationMonitor extends Component
         } else {
             $handoverService->resumeAiControl($conversation->sender_psid);
         }
+
+        unset($this->conversations, $this->selectedConversation);
     }
 
     public function syncClientProfile(int $conversationId, MetaInboxService $metaInbox): void
     {
         $conversation = Conversation::findOrFail($conversationId);
         $this->profileSyncNotice = $metaInbox->syncClientProfile($conversation);
+        unset($this->conversations, $this->selectedConversation);
     }
 
     protected function buildConversationsQuery()
     {
-        $conversationsQuery = Conversation::with('latestMessage')
-            ->withCount('messages')
-            ->latest('updated_at');
+        $conversationsQuery = Conversation::query();
 
         if (trim($this->search) !== '') {
             $rawNeedle = '%'.mb_strtolower(trim($this->search)).'%';
             $cleanUsernameNeedle = '%'.mb_strtolower(ltrim(trim($this->search), '@')).'%';
 
             $conversationsQuery->where(function ($query) use ($rawNeedle, $cleanUsernameNeedle) {
-                $query->whereRaw('LOWER(COALESCE(client_name, \'\')) LIKE ?', [$rawNeedle])
-                    ->orWhereRaw('LOWER(COALESCE(client_username, \'\')) LIKE ?', [$cleanUsernameNeedle])
-                    ->orWhereRaw('LOWER(COALESCE(sender_psid, \'\')) LIKE ?', [$rawNeedle]);
+                $query->whereRaw("LOWER(COALESCE(client_name, '')) LIKE ?", [$rawNeedle])
+                    ->orWhereRaw("LOWER(COALESCE(client_username, '')) LIKE ?", [$cleanUsernameNeedle])
+                    ->orWhereRaw("LOWER(COALESCE(sender_psid, '')) LIKE ?", [$rawNeedle]);
             });
         }
 
@@ -242,22 +367,12 @@ class ConversationMonitor extends Component
 
     public function render()
     {
-        $conversations = $this->buildConversationsQuery()->paginate(10);
-
-        $selectedConversation = $this->selectedConversationId
-            ? Conversation::withCount('messages')
-                ->with(['messages' => fn ($q) => $q->orderBy('created_at')->orderBy('id')])
-                ->find($this->selectedConversationId)
-            : null;
-
-        $pendingTakeoverConversation = $this->pendingTakeoverConversationId
-            ? Conversation::find($this->pendingTakeoverConversationId)
-            : null;
-
         return view('livewire.conversation-monitor', [
-            'conversations' => $conversations,
-            'selectedConversation' => $selectedConversation,
-            'pendingTakeoverConversation' => $pendingTakeoverConversation,
+            'conversations' => $this->conversations,
+            'selectedConversation' => $this->selectedConversation,
+            'threadMessages' => $this->threadMessages,
+            'hasMoreMessages' => $this->hasMoreMessages,
+            'pendingTakeoverConversation' => $this->pendingTakeoverConversation,
         ]);
     }
 }
