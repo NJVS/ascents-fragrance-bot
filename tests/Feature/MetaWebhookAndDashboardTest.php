@@ -1479,4 +1479,89 @@ REPLY;
             ->assertJsonPath('conversation.client_name', 'lieneil')
             ->assertJsonPath('conversation.client_username', '@neil.sagisi');
     }
+
+    public function test_thread_endpoint_classifies_system_events_orders_by_timestamp_and_excludes_them_from_gemini(): void
+    {
+        $admin = User::where('role', 'admin')->firstOrFail();
+
+        $conversation = Conversation::create([
+            'sender_psid' => 'PSID_BELLA_SYS',
+            'client_name' => 'Bella Goms',
+            'platform' => 'messenger',
+            'is_paused_for_human' => false,
+        ]);
+
+        // Insert newest message FIRST (lower DB id) to replicate Meta inbox sync order
+        $newest = $conversation->messages()->create([
+            'role' => 'model',
+            'content' => "Hi Miss Bella! Unfortunately we can't cater your event's venue.",
+        ]);
+        $newest->timestamps = false;
+        $newest->forceFill(['created_at' => '2026-12-01 09:44:04', 'updated_at' => '2026-12-01 09:44:04'])->saveQuietly();
+
+        // Insert older system notices + regular chat with higher DB ids
+        $rows = [
+            ['role' => 'model', 'content' => 'Bella Goms replied to your automated welcome message. To change or remove this greeting, visit Messaging settings.', 'ts' => '2026-11-30 02:08:32'],
+            ['role' => 'user', 'content' => 'Call me in Messenger', 'ts' => '2026-12-01 04:30:30'],
+            ['role' => 'user', 'content' => 'Bella Goms has requested a call in Messenger', 'ts' => '2026-12-01 04:30:33'],
+            ['role' => 'model', 'content' => 'Lead stage set to Qualified', 'ts' => '2026-12-01 04:30:34'],
+        ];
+
+        foreach ($rows as $row) {
+            $msg = $conversation->messages()->create([
+                'role' => $row['role'],
+                'content' => $row['content'],
+            ]);
+            $msg->timestamps = false;
+            $msg->forceFill(['created_at' => $row['ts'], 'updated_at' => $row['ts']])->saveQuietly();
+        }
+
+        $response = $this->actingAs($admin)
+            ->getJson(route('conversations.messages', ['conversation' => $conversation, 'limit' => 10]))
+            ->assertOk()
+            ->assertJsonCount(5, 'messages')
+            ->assertJsonPath('messages.0.system_event.kind', 'activity')
+            ->assertJsonPath('messages.0.system_event.label', 'Bella Goms replied to your automated welcome message')
+            ->assertJsonPath('messages.1.content', 'Call me in Messenger')
+            ->assertJsonPath('messages.1.system_event', null)
+            ->assertJsonPath('messages.2.system_event.kind', 'call')
+            ->assertJsonPath('messages.2.system_event.label', 'Bella Goms has requested a call in Messenger')
+            ->assertJsonPath('messages.3.system_event.kind', 'lead_stage')
+            ->assertJsonPath('messages.3.system_event.label', 'Lead stage set to Qualified')
+            ->assertJsonPath('messages.3.segments', [])
+            ->assertJsonPath('messages.4.id', $newest->id)
+            ->assertJsonPath('messages.4.system_event', null);
+
+        $timestamps = array_column($response->json('messages'), 'created_at_ts');
+        $sorted = $timestamps;
+        sort($sorted);
+        $this->assertSame($sorted, $timestamps);
+
+        // Verify Gemini prompt history skips system events (Lead stage / call / automated welcome notices)
+        config()->set('services.gemini.api_key', 'test-gemini-key');
+        config()->set('services.meta.page_access_token', 'test-page-token');
+
+        $capturedGeminiBody = null;
+        Http::fake([
+            'graph.facebook.com/v21.0/PSID_BELLA_SYS*' => Http::response(['first_name' => 'Bella', 'last_name' => 'Goms'], 200),
+            'generativelanguage.googleapis.com/*' => function ($request) use (&$capturedGeminiBody) {
+                $capturedGeminiBody = $request->data();
+
+                return Http::response([
+                    'candidates' => [
+                        ['content' => ['parts' => [['text' => 'Hi Bella! Happy to help.']]]],
+                    ],
+                ], 200);
+            },
+            'graph.facebook.com/v21.0/me/messages*' => Http::response(['message_id' => 'm_bot_reply_sys'], 200),
+        ]);
+
+        ProcessMetaWebhookMessage::dispatchSync('PSID_BELLA_SYS', 'Thank you!', 'messenger');
+
+        $serializedHistory = json_encode($capturedGeminiBody['contents'] ?? []);
+        $this->assertStringNotContainsString('Lead stage set to Qualified', (string) $serializedHistory);
+        $this->assertStringNotContainsString('has requested a call', (string) $serializedHistory);
+        $this->assertStringNotContainsString('automated welcome message', (string) $serializedHistory);
+        $this->assertStringContainsString('Thank you!', (string) $serializedHistory);
+    }
 }

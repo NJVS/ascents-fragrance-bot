@@ -89,6 +89,7 @@ window.ascentsThreadViewer = (csrfToken) => ({
     loadingOlder: false,
     syncingProfile: false,
     profileNotice: null,
+    pinnedToBottom: true,
     cache: new Map(),
     activeController: null,
     prefetchController: null,
@@ -274,11 +275,21 @@ window.ascentsThreadViewer = (csrfToken) => ({
         }
     },
 
+    sortMessagesChronologically(list) {
+        return list.sort((a, b) => {
+            const timeDiff = Number(a.created_at_ts || 0) - Number(b.created_at_ts || 0);
+            if (timeDiff !== 0) {
+                return timeDiff;
+            }
+            return Number(a.id || 0) - Number(b.id || 0);
+        });
+    },
+
     mergeLatestMessages(existing, latest) {
         const byId = new Map();
         existing.forEach((m) => byId.set(m.id, m));
         latest.forEach((m) => byId.set(m.id, m));
-        return Array.from(byId.values());
+        return this.sortMessagesChronologically(Array.from(byId.values()));
     },
 
     async refreshIfListChanged() {
@@ -361,11 +372,7 @@ window.ascentsThreadViewer = (csrfToken) => ({
             }
 
             if (Array.isArray(data.messages) && data.messages.length > 0) {
-                const existingIds = new Set(this.messages.map((m) => m.id));
-                const prepended = data.messages.filter((m) => !existingIds.has(m.id));
-                if (prepended.length > 0) {
-                    this.messages = [...prepended, ...this.messages];
-                }
+                this.messages = this.mergeLatestMessages(data.messages, this.messages);
             }
 
             this.hasMore = Boolean(data.has_more);
@@ -398,7 +405,11 @@ window.ascentsThreadViewer = (csrfToken) => ({
 
     maybeLoadOlder() {
         const scroller = this.$refs.messageScroller;
-        if (scroller && scroller.scrollTop <= 24) {
+        if (!scroller) {
+            return;
+        }
+        this.pinnedToBottom = (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight) < 90;
+        if (scroller.scrollTop <= 24) {
             this.loadOlder();
         }
     },
@@ -457,12 +468,25 @@ window.ascentsThreadViewer = (csrfToken) => ({
     },
 
     scrollToBottom() {
+        this.pinnedToBottom = true;
         this.$nextTick(() => {
-            const scroller = this.$refs.messageScroller;
-            if (scroller) {
-                scroller.scrollTop = scroller.scrollHeight;
-            }
+            requestAnimationFrame(() => {
+                const scroller = this.$refs.messageScroller;
+                if (scroller) {
+                    scroller.scrollTop = scroller.scrollHeight;
+                }
+            });
         });
+    },
+
+    pinBottomIfNearEnd() {
+        if (this.loadingOlder || !this.pinnedToBottom) {
+            return;
+        }
+        const scroller = this.$refs.messageScroller;
+        if (scroller) {
+            scroller.scrollTop = scroller.scrollHeight;
+        }
     },
 
     closeModal() {

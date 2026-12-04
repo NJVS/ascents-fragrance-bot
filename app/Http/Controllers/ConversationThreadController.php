@@ -198,10 +198,12 @@ class ConversationThreadController extends Controller
 
         return $messages->map(function (Message $msg) use ($singleImageMap) {
             $attachments = is_array($msg->attachments) ? array_values($msg->attachments) : [];
+            $content = trim((string) $msg->content);
+            $systemEvent = Message::detectSystemEvent($content, $attachments);
             $segments = [];
 
-            if ($msg->role !== 'user') {
-                foreach (ReplyTemplate::parseReplySegments((string) $msg->content) as $seg) {
+            if ($systemEvent === null && $msg->role !== 'user') {
+                foreach (ReplyTemplate::parseReplySegments($content) as $seg) {
                     if ($seg['type'] === 'text') {
                         $segments[] = ['type' => 'text', 'content' => $seg['content']];
                     } elseif (isset($singleImageMap[$seg['type']])) {
@@ -215,8 +217,10 @@ class ConversationThreadController extends Controller
             return [
                 'id' => $msg->id,
                 'role' => $msg->role,
-                'content' => trim((string) $msg->content),
+                'content' => $content,
                 'time' => $msg->created_at?->timezone('Asia/Manila')->format('M d, h:i A') ?? '',
+                'created_at_ts' => $msg->created_at?->timestamp ?? 0,
+                'system_event' => $systemEvent,
                 'segments' => $segments,
                 'attachments' => $attachments,
             ];

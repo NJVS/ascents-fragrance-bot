@@ -91,7 +91,7 @@ class ProcessMetaWebhookMessage implements ShouldQueue
             return;
         }
 
-        // Fetch recent text messages chronologically and merge consecutive same-role turns for Gemini
+        // Fetch recent text messages chronologically, skipping Meta system/activity notices, and merge consecutive same-role turns for Gemini
         $recentMessages = $conversation->messages()
             ->where('content', '!=', '')
             ->orderByDesc('created_at')
@@ -99,6 +99,7 @@ class ProcessMetaWebhookMessage implements ShouldQueue
             ->take(20)
             ->get()
             ->reverse()
+            ->reject(fn (Message $message) => Message::isSystemEvent($message->content, $message->attachments))
             ->values()
             ->map(fn (Message $message) => [
                 'role' => $message->role,

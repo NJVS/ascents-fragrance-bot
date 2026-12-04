@@ -226,11 +226,19 @@
 
                             <p class="mt-1.5 text-xs text-stone-600 line-clamp-2">
                                 @if($lastMessage)
-                                    <span class="font-semibold text-stone-800">{{ $lastMessage->role === 'model' ? 'AI:' : $displayName.':' }}</span>
-                                    @if(trim((string) $lastMessage->content) !== '')
-                                        {{ $lastMessage->content }}
-                                    @elseif(! empty($lastMessage->attachments))
-                                        Sent {{ count($lastMessage->attachments) }} {{ Str::plural('photo', count($lastMessage->attachments)) }}
+                                    @php
+                                        $lastSystemEvent = \App\Models\Message::detectSystemEvent($lastMessage->content, $lastMessage->attachments);
+                                    @endphp
+                                    @if($lastSystemEvent)
+                                        <span class="font-semibold text-stone-500">Update:</span>
+                                        {{ $lastSystemEvent['label'] }}
+                                    @else
+                                        <span class="font-semibold text-stone-800">{{ $lastMessage->role === 'model' ? 'AI:' : $displayName.':' }}</span>
+                                        @if(trim((string) $lastMessage->content) !== '')
+                                            {{ $lastMessage->content }}
+                                        @elseif(! empty($lastMessage->attachments))
+                                            Sent {{ count($lastMessage->attachments) }} {{ Str::plural('photo', count($lastMessage->attachments)) }}
+                                        @endif
                                     @endif
                                 @else
                                     <span class="italic text-stone-400">No messages recorded yet.</span>
@@ -455,8 +463,36 @@
 
                     <template x-for="msg in messages" :key="msg.id">
                         <div>
+                            <!-- Centered Meta System / Activity Update -->
+                            <template x-if="msg.system_event">
+                                <div class="flex flex-col items-center py-1.5">
+                                    <div class="inline-flex items-center justify-center gap-1.5 max-w-[88%] rounded-full bg-stone-200/75 border border-stone-200 px-3 py-1 text-[11px] font-medium text-stone-600 text-center">
+                                        <template x-if="msg.system_event.kind === 'lead_stage'">
+                                            <svg class="w-3.5 h-3.5 text-stone-500 shrink-0" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+                                                <circle cx="10" cy="10" r="6.5" />
+                                                <circle cx="10" cy="10" r="2.25" />
+                                                <path stroke-linecap="round" d="M10 1.75v2M10 16.25v2M1.75 10h2M16.25 10h2" />
+                                            </svg>
+                                        </template>
+                                        <template x-if="msg.system_event.kind === 'call'">
+                                            <svg class="w-3.5 h-3.5 text-stone-500 shrink-0" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+                                                <path stroke-linecap="round" stroke-linejoin="round" d="M2.75 4.75A2 2 0 0 1 4.75 2.75h2.1a1 1 0 0 1 .96.73l.74 2.6a1 1 0 0 1-.27.98l-1.15 1.15a11.05 11.05 0 0 0 4.66 4.66l1.15-1.15a1 1 0 0 1 .98-.27l2.6.74a1 1 0 0 1 .73.96v2.1a2 2 0 0 1-2 2h-.75C7.92 17.25 2.75 12.08 2.75 5.5v-.75Z" />
+                                            </svg>
+                                        </template>
+                                        <template x-if="msg.system_event.kind === 'activity'">
+                                            <svg class="w-3.5 h-3.5 text-stone-500 shrink-0" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+                                                <circle cx="10" cy="10" r="7.25" />
+                                                <path stroke-linecap="round" d="M10 9.25v4M10 6.5h.01" />
+                                            </svg>
+                                        </template>
+                                        <span x-text="msg.system_event.label"></span>
+                                    </div>
+                                    <span class="mt-1 text-[10px] text-stone-400" x-text="msg.time"></span>
+                                </div>
+                            </template>
+
                             <!-- Client Message (Left) -->
-                            <template x-if="msg.role === 'user'">
+                            <template x-if="!msg.system_event && msg.role === 'user'">
                                 <div class="flex flex-col items-start gap-1.5">
                                     <template x-if="msg.content !== ''">
                                         <div class="max-w-[85%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed shadow-2xs bg-white border border-stone-200 text-stone-800 rounded-bl-xs">
@@ -478,6 +514,7 @@
                                                         :src="att.url"
                                                         :alt="att.name || 'Customer attachment'"
                                                         loading="lazy"
+                                                        @load="pinBottomIfNearEnd()"
                                                         :class="msg.attachments.length === 1 ? 'max-h-60' : 'h-28'"
                                                         class="w-full object-cover group-hover:scale-[1.02] motion-reduce:transform-none transition duration-200"
                                                     />
@@ -490,7 +527,7 @@
                             </template>
 
                             <!-- áscents AI / Page Message (Right) -->
-                            <template x-if="msg.role !== 'user'">
+                            <template x-if="!msg.system_event && msg.role !== 'user'">
                                 <div class="space-y-1.5">
                                     <template x-for="(seg, sIdx) in msg.segments" :key="sIdx">
                                         <div>
@@ -528,6 +565,7 @@
                                                             :src="att.url"
                                                             :alt="att.name || 'Sent image attachment'"
                                                             loading="lazy"
+                                                            @load="pinBottomIfNearEnd()"
                                                             :class="msg.attachments.length === 1 ? 'max-h-60' : 'h-28'"
                                                             class="w-full object-cover group-hover:scale-[1.02] motion-reduce:transform-none transition duration-200"
                                                         />
