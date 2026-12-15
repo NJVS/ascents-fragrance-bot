@@ -2,14 +2,11 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\BotSetting;
+use App\Jobs\ProcessMetaWebhookMessage;
 use App\Models\Conversation;
-use App\Models\Message;
-use App\Models\ReplyTemplate;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -37,167 +34,74 @@ class MetaWebhookController extends Controller
 
     /**
      * Handle incoming Meta Messenger / Instagram DM webhook events (POST /api/webhook/meta).
+     * Verifies X-Hub-Signature-256, deduplicates by message.mid, and dispatches queued processing
+     * so Meta receives an immediate 200 EVENT_RECEIVED response without timeouts or duplicate retries.
      */
     public function handle(Request $request): Response
     {
+        if (! $this->hasValidSignature($request)) {
+            Log::warning('Rejected Meta webhook request with invalid X-Hub-Signature-256.');
+
+            return response('Invalid signature', 403)
+                ->header('Content-Type', 'text/plain');
+        }
+
         try {
-            $messaging = $request->input('entry.0.messaging.0');
-
-            if (! is_array($messaging)) {
-                return response('EVENT_RECEIVED', 200);
-            }
-
-            // Ignore delivery receipts, read receipts, or echo messages
-            if (
-                isset($messaging['delivery']) ||
-                isset($messaging['read']) ||
-                ! empty($messaging['message']['is_echo']) ||
-                empty($messaging['message']['text'])
-            ) {
-                return response('EVENT_RECEIVED', 200);
-            }
-
-            $senderPsid = (string) ($messaging['sender']['id'] ?? '');
-            $incomingText = trim((string) $messaging['message']['text']);
-
-            if ($senderPsid === '' || $incomingText === '') {
-                return response('EVENT_RECEIVED', 200);
-            }
-
             $platform = $request->input('object') === 'instagram' ? 'instagram' : 'messenger';
+            $entries = $request->input('entry', []);
 
-            $settings = BotSetting::current();
-
-            $conversation = Conversation::firstOrCreate(
-                ['sender_psid' => $senderPsid],
-                [
-                    'platform' => $platform,
-                    'is_paused_for_human' => false,
-                ]
-            );
-
-            // Check global kill-switch and per-conversation human takeover pause
-            if (! $settings->is_enabled || $conversation->is_paused_for_human) {
-                return response('EVENT_RECEIVED', 200);
+            if (! is_array($entries)) {
+                return response('EVENT_RECEIVED', 200)
+                    ->header('Content-Type', 'text/plain');
             }
 
-            // Save the incoming user message
-            $conversation->messages()->create([
-                'role' => 'user',
-                'content' => $incomingText,
-            ]);
+            foreach ($entries as $entry) {
+                $messagingEvents = data_get($entry, 'messaging', []);
+                if (! is_array($messagingEvents)) {
+                    continue;
+                }
 
-            $conversation->touch();
-
-            // Resolve customer first_name from Meta Graph API (cached for 24 hours)
-            $customerName = $this->resolveCustomerFirstName($senderPsid);
-
-            // Fetch the last 10 messages in chronological order for multi-turn Gemini context
-            $contents = $conversation->messages()
-                ->latest('id')
-                ->take(10)
-                ->get()
-                ->reverse()
-                ->values()
-                ->map(fn (Message $message) => [
-                    'role' => $message->role,
-                    'parts' => [
-                        ['text' => $message->content],
-                    ],
-                ])
-                ->all();
-
-            $modelName = $settings->model_name ?: config('services.gemini.model', 'gemini-3.5-flash-lite');
-            $geminiApiKey = config('services.gemini.api_key');
-
-            // Prepend Today's Date and dynamically inject customer personalization + active reply_templates
-            $promptWithDate = "Today's Date: ".now()->format('F j, Y')."\n\n".(string) $settings->system_prompt;
-            $systemInstructionText = ReplyTemplate::appendActiveTemplatesToPrompt(
-                $promptWithDate,
-                $customerName
-            );
-
-            $geminiResponse = Http::timeout(20)->post(
-                "https://generativelanguage.googleapis.com/v1beta/models/{$modelName}:generateContent?key={$geminiApiKey}",
-                [
-                    'systemInstruction' => [
-                        'parts' => [
-                            ['text' => $systemInstructionText],
-                        ],
-                    ],
-                    'contents' => $contents,
-                ]
-            );
-
-            if (! $geminiResponse->successful()) {
-                Log::error('Gemini API request failed in MetaWebhookController.', [
-                    'status' => $geminiResponse->status(),
-                    'body' => $geminiResponse->body(),
-                ]);
-
-                return response('EVENT_RECEIVED', 200);
-            }
-
-            $rawReply = trim((string) data_get($geminiResponse->json(), 'candidates.0.content.parts.0.text', ''));
-
-            if ($rawReply === '') {
-                return response('EVENT_RECEIVED', 200);
-            }
-
-            // Ensure any literal {name} placeholder in the generated reply is also replaced
-            $rawReply = ReplyTemplate::replaceNamePlaceholders($rawReply, $customerName);
-
-            // Automatically pause AI if the handover marker was triggered by the model
-            if (str_contains($rawReply, '[HUMAN_HANDOVER_REQUIRED]')) {
-                $conversation->update(['is_paused_for_human' => true]);
-            }
-
-            $shouldSendPackageImages = str_contains($rawReply, '[SEND_PACKAGE_IMAGES]');
-
-            // Save the AI reply to the messages table
-            $conversation->messages()->create([
-                'role' => 'model',
-                'content' => $rawReply,
-            ]);
-
-            // Send reply (and package images if triggered) back to Meta Graph API v21.0
-            $pageAccessToken = config('services.meta.page_access_token');
-            $graphVersion = config('services.meta.graph_version', 'v21.0');
-
-            if (! empty($pageAccessToken)) {
-                $textWithoutHandover = str_replace('[HUMAN_HANDOVER_REQUIRED]', '', $rawReply);
-
-                if ($shouldSendPackageImages) {
-                    $segments = explode('[SEND_PACKAGE_IMAGES]', $textWithoutHandover, 2);
-                    $beforeImagesText = trim($segments[0] ?? '');
-                    $afterImagesText = trim($segments[1] ?? '');
-
-                    if ($beforeImagesText !== '') {
-                        $this->sendTextToMeta($senderPsid, $beforeImagesText, $pageAccessToken, $graphVersion);
+                foreach ($messagingEvents as $messaging) {
+                    if (! is_array($messaging)) {
+                        continue;
                     }
 
-                    // Send the Catalogue Cover image right under the first chat message
-                    $this->sendImagesToMeta($senderPsid, [
-                        public_path('images/packages/catalogue-cover.jpg'),
-                    ], $pageAccessToken, $graphVersion);
-
-                    if ($afterImagesText !== '') {
-                        $this->sendTextToMeta($senderPsid, $afterImagesText, $pageAccessToken, $graphVersion);
+                    // Ignore delivery receipts and read receipts
+                    if (isset($messaging['delivery']) || isset($messaging['read'])) {
+                        continue;
                     }
 
-                    // Send the 5 detailed package, scents, bottle showcase & social posters
-                    $this->sendImagesToMeta($senderPsid, [
-                        public_path('images/packages/perfume-bar.jpg'),
-                        public_path('images/packages/home-spray-bar.jpg'),
-                        public_path('images/packages/best-seller-scents.jpg'),
-                        public_path('images/packages/bottle-showcase.jpg'),
-                        public_path('images/packages/connect-with-us.jpg'),
-                    ], $pageAccessToken, $graphVersion);
-                } else {
-                    $cleanReply = trim($textWithoutHandover);
-                    if ($cleanReply !== '') {
-                        $this->sendTextToMeta($senderPsid, $cleanReply, $pageAccessToken, $graphVersion);
+                    $messagePayload = $messaging['message'] ?? null;
+                    if (! is_array($messagePayload)) {
+                        continue;
                     }
+
+                    $incomingText = trim((string) ($messagePayload['text'] ?? ''));
+                    $attachments = $this->extractImageAttachments($messagePayload);
+
+                    if ($incomingText === '' && empty($attachments)) {
+                        continue;
+                    }
+
+                    // Deduplicate Meta webhook retries by message.mid
+                    $mid = trim((string) ($messagePayload['mid'] ?? ''));
+                    if ($mid !== '' && ! Cache::add("meta_webhook_mid:{$mid}", true, now()->addHours(24))) {
+                        continue;
+                    }
+
+                    // Record live Business Suite / Page echo messages without triggering Gemini
+                    if (! empty($messagePayload['is_echo'])) {
+                        $this->recordEchoMessage($messaging, $messagePayload, $incomingText, $attachments, $mid, $platform);
+
+                        continue;
+                    }
+
+                    $senderPsid = trim((string) ($messaging['sender']['id'] ?? ''));
+                    if ($senderPsid === '') {
+                        continue;
+                    }
+
+                    ProcessMetaWebhookMessage::dispatch($senderPsid, $incomingText, $platform, $attachments);
                 }
             }
         } catch (Throwable $e) {
@@ -211,147 +115,107 @@ class MetaWebhookController extends Controller
     }
 
     /**
-     * Send a text message to a recipient via Meta Graph API.
+     * Save a live Page echo (e.g. manual human reply or image sent from Meta Business Suite)
+     * into the customer's thread without triggering an AI reply.
+     *
+     * @param  array<int, array{url: string, name: string}>  $attachments
      */
-    protected function sendTextToMeta(string $senderPsid, string $text, string $pageAccessToken, string $graphVersion): void
-    {
-        $metaResponse = Http::withToken($pageAccessToken)
-            ->timeout(15)
-            ->post("https://graph.facebook.com/{$graphVersion}/me/messages", [
-                'recipient' => [
-                    'id' => $senderPsid,
-                ],
-                'messaging_type' => 'RESPONSE',
-                'message' => [
-                    'text' => $text,
-                ],
-            ]);
-
-        if (! $metaResponse->successful()) {
-            Log::error('Meta Graph API send message failed.', [
-                'status' => $metaResponse->status(),
-                'body' => $metaResponse->body(),
-            ]);
+    protected function recordEchoMessage(
+        array $messaging,
+        array $messagePayload,
+        string $text,
+        array $attachments,
+        string $mid,
+        string $platform
+    ): void {
+        $recipientPsid = trim((string) ($messaging['recipient']['id'] ?? ''));
+        if ($recipientPsid === '') {
+            return;
         }
+
+        // Skip echoes for messages sent by our own bot (already recorded in ProcessMetaWebhookMessage)
+        if ($mid !== '' && Cache::has("meta_bot_sent_mid:{$mid}")) {
+            return;
+        }
+
+        $configuredAppId = trim((string) config('services.meta.app_id', ''));
+        $echoAppId = trim((string) ($messagePayload['app_id'] ?? ''));
+        if ($configuredAppId !== '' && $echoAppId !== '' && $configuredAppId === $echoAppId) {
+            return;
+        }
+
+        $conversation = Conversation::firstOrCreate(
+            ['sender_psid' => $recipientPsid],
+            [
+                'platform' => $platform,
+                'is_paused_for_human' => false,
+            ]
+        );
+
+        $conversation->messages()->create([
+            'role' => 'model',
+            'content' => $text,
+            'attachments' => ! empty($attachments) ? $attachments : null,
+        ]);
+
+        $conversation->touch();
     }
 
     /**
-     * Send one or more official áscents FRAGRANCE poster images via Meta Graph API.
+     * Extract image attachments from a Meta Webhook message payload.
+     *
+     * @return array<int, array{url: string, name: string}>
      */
-    protected function sendImagesToMeta(string $senderPsid, array $imageFiles, string $pageAccessToken, string $graphVersion): void
+    protected function extractImageAttachments(array $messagePayload): array
     {
-        foreach ($imageFiles as $filePath) {
-            if (! is_file($filePath)) {
+        $items = $messagePayload['attachments'] ?? [];
+        if (! is_array($items) || empty($items)) {
+            return [];
+        }
+
+        $images = [];
+
+        foreach ($items as $item) {
+            if (! is_array($item)) {
                 continue;
             }
 
-            $filename = basename($filePath);
-            $cachedAttachmentId = Cache::get("meta_package_attachment_id:{$filename}");
-
-            try {
-                if (! empty($cachedAttachmentId)) {
-                    $response = Http::withToken($pageAccessToken)
-                        ->timeout(15)
-                        ->post("https://graph.facebook.com/{$graphVersion}/me/messages", [
-                            'recipient' => ['id' => $senderPsid],
-                            'messaging_type' => 'RESPONSE',
-                            'message' => [
-                                'attachment' => [
-                                    'type' => 'image',
-                                    'payload' => [
-                                        'attachment_id' => $cachedAttachmentId,
-                                    ],
-                                ],
-                            ],
-                        ]);
-
-                    if ($response->successful()) {
-                        continue;
-                    }
-                }
-
-                // Upload local image directly to Meta Graph API and cache reusable attachment_id
-                $uploadResponse = Http::withToken($pageAccessToken)
-                    ->timeout(25)
-                    ->attach('filedata', file_get_contents($filePath), $filename, ['Content-Type' => 'image/jpeg'])
-                    ->post("https://graph.facebook.com/{$graphVersion}/me/messages", [
-                        'recipient' => json_encode(['id' => $senderPsid]),
-                        'messaging_type' => 'RESPONSE',
-                        'message' => json_encode([
-                            'attachment' => [
-                                'type' => 'image',
-                                'payload' => [
-                                    'is_reusable' => true,
-                                ],
-                            ],
-                        ]),
-                    ]);
-
-                if ($uploadResponse->successful()) {
-                    $attachmentId = data_get($uploadResponse->json(), 'attachment_id');
-                    if (! empty($attachmentId)) {
-                        Cache::put("meta_package_attachment_id:{$filename}", $attachmentId, now()->addDays(7));
-                    }
-                } else {
-                    Log::warning('Meta Graph API image upload failed.', [
-                        'file' => $filename,
-                        'status' => $uploadResponse->status(),
-                        'body' => $uploadResponse->body(),
-                    ]);
-                }
-            } catch (Throwable $e) {
-                Log::warning('Error sending package image to Meta.', [
-                    'file' => $filename,
-                    'message' => $e->getMessage(),
-                ]);
+            if (mb_strtolower((string) ($item['type'] ?? '')) !== 'image') {
+                continue;
             }
+
+            $url = trim((string) data_get($item, 'payload.url', ''));
+            if ($url === '' || ! str_starts_with($url, 'http')) {
+                continue;
+            }
+
+            $images[] = [
+                'url' => $url,
+                'name' => 'Image',
+            ];
         }
+
+        return $images;
     }
 
     /**
-     * Query Meta Graph API for the sender's first_name and cache the PSID -> name lookup for 24 hours.
+     * Validate Meta's X-Hub-Signature-256 HMAC header using META_APP_SECRET.
      */
-    protected function resolveCustomerFirstName(string $senderPsid): string
+    protected function hasValidSignature(Request $request): bool
     {
-        $cacheKey = "meta_psid_first_name:{$senderPsid}";
+        $appSecret = trim((string) config('services.meta.app_secret', ''));
 
-        $cachedName = Cache::get($cacheKey);
-        if (is_string($cachedName) && $cachedName !== '') {
-            return $cachedName;
+        if ($appSecret === '' || $appSecret === 'your_meta_app_secret') {
+            return app()->environment('local', 'testing');
         }
 
-        $pageAccessToken = config('services.meta.page_access_token');
-        $graphVersion = config('services.meta.graph_version', 'v21.0');
-
-        if (empty($pageAccessToken) || $pageAccessToken === 'your_meta_page_access_token_here') {
-            return 'there';
+        $signatureHeader = (string) $request->header('X-Hub-Signature-256', '');
+        if (! str_starts_with($signatureHeader, 'sha256=')) {
+            return false;
         }
 
-        try {
-            $profileResponse = Http::timeout(8)->get(
-                "https://graph.facebook.com/{$graphVersion}/{$senderPsid}",
-                [
-                    'fields' => 'first_name,last_name',
-                    'access_token' => $pageAccessToken,
-                ]
-            );
+        $expectedSignature = 'sha256='.hash_hmac('sha256', (string) $request->getContent(), $appSecret);
 
-            if ($profileResponse->successful()) {
-                $firstName = trim((string) data_get($profileResponse->json(), 'first_name', ''));
-
-                if ($firstName !== '') {
-                    Cache::put($cacheKey, $firstName, now()->addHours(24));
-
-                    return $firstName;
-                }
-            }
-        } catch (Throwable $e) {
-            Log::warning('Could not fetch sender profile from Meta Graph API.', [
-                'sender_psid' => $senderPsid,
-                'message' => $e->getMessage(),
-            ]);
-        }
-
-        return 'there';
+        return hash_equals($expectedSignature, $signatureHeader);
     }
 }

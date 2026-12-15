@@ -3,6 +3,7 @@
 namespace App\Livewire;
 
 use App\Models\BotSetting;
+use App\Services\GeminiResponseParser;
 use Illuminate\Support\Facades\Http;
 use Livewire\Component;
 use Livewire\WithFileUploads;
@@ -65,9 +66,10 @@ class StyleAnalyzer extends Component
         }
 
         try {
+            $graphVersion = (string) config('services.meta.graph_version', 'v21.0');
             $response = Http::withToken($pageAccessToken)
                 ->timeout(20)
-                ->get('https://graph.facebook.com/v21.0/me/conversations', [
+                ->get("https://graph.facebook.com/{$graphVersion}/me/conversations", [
                     'fields' => 'messages{message,from,created_time}',
                 ]);
 
@@ -179,6 +181,7 @@ PROMPT;
                             ],
                         ],
                     ],
+                    'safetySettings' => GeminiResponseParser::defaultSafetySettings(),
                 ]
             );
 
@@ -189,10 +192,12 @@ PROMPT;
                 return;
             }
 
-            $extracted = trim((string) data_get($response->json(), 'candidates.0.content.parts.0.text', ''));
+            $payload = is_array($response->json()) ? $response->json() : [];
+            $extracted = GeminiResponseParser::extractText($payload);
 
             if ($extracted === '') {
-                $this->errorMessage = 'Gemini returned an empty analysis.';
+                $reason = GeminiResponseParser::describeEmptyReason($payload);
+                $this->errorMessage = "Gemini returned an empty analysis ({$reason}).";
 
                 return;
             }

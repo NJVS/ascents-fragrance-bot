@@ -13,7 +13,7 @@ services:
       - key: APP_DEBUG
         value: "false"
       - key: APP_KEY
-        generateValue: false
+        sync: false
       - key: APP_URL
         value: https://ascents-bot.onrender.com
       - key: LOG_CHANNEL
@@ -21,11 +21,11 @@ services:
       - key: LOG_LEVEL
         value: info
       - key: DB_CONNECTION
-        value: sqlite
-      - key: DB_DATABASE
-        value: /var/www/html/database/database.sqlite
+        value: pgsql
+      - key: DB_URL
+        sync: false
       - key: SESSION_DRIVER
-        value: database
+        value: cookie
       - key: CACHE_STORE
         value: database
       - key: QUEUE_CONNECTION
@@ -44,6 +44,10 @@ services:
         sync: false
       - key: META_APP_SECRET
         sync: false
+      - key: META_HANDOVER_LABEL
+        value: "Human Takeover"
+      - key: FACEBOOK_LOGIN_ENABLED
+        value: "false"
       - key: ADMIN_NAME
         value: "Neil (Owner)"
       - key: ADMIN_EMAIL
