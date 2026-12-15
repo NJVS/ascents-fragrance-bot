@@ -8,6 +8,34 @@
 @theme {
     --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
         'Segoe UI Symbol', 'Noto Color Emoji';
+    --font-display: 'Wix Madefor Display', 'Instrument Sans', ui-sans-serif, system-ui, sans-serif;
+    --font-mono: 'Red Hat Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+    --color-surface: #faf9f7;
+    --color-on-surface: #1c1917;
+    --color-surface-card: #ffffff;
+    --color-surface-container: #f5f3ef;
+    --color-surface-container-high: #efece6;
+    --color-on-surface-variant: #57534e;
+    --color-outline: #a8a29e;
+    --color-outline-variant: #e7e5e4;
+    --color-primary: #b45309;
+    --color-primary-hover: #92400e;
+    --color-amber-accent: #d97706;
+    --color-amber-container: #ffede3;
+    --color-on-amber-container: #6e3900;
+    --color-emerald-live: #059669;
+    --color-live-container: #ecfdf5;
+    --color-on-live-container: #065f46;
+    --color-rose-alert: #e11d48;
+    --color-rose-container: #fff1f2;
+    --color-on-rose-container: #9f1239;
+    --color-messenger-container: #eef0ff;
+    --color-on-messenger-container: #003ea8;
+    --color-instagram-container: #ffecef;
+    --color-on-instagram-container: #8e0048;
+    --color-espresso: #1c1917;
+    --color-on-espresso: #f59e0b;
 }
 
 :root {
@@ -43,6 +71,16 @@
 
 /* High-contrast focus ring across interactive controls */
 :where(a:any-link, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid #b45309;
+    outline-offset: 2px;
+}
+
+/* Composite chat composer delegates keyboard focus ring to its outer pill shell */
+.composer-input:focus-visible {
+    outline: none;
+}
+
+.composer-shell:has(.composer-input:focus-visible) {
     outline: 2px solid #b45309;
     outline-offset: 2px;
 }
@@ -225,11 +263,11 @@ html.no-native-switch input[type="checkbox"][switch]:checked::after {
     position: relative;
 }
 
-[role="tab"][aria-selected="true"]::after {
+[role="tab"]:not(.pill-tab)[aria-selected="true"]::after {
     content: "";
     position: absolute;
     inset: auto 0 0;
-    border-block-end: 2px solid var(--tab-accent, #1877f2);
+    border-block-end: 2px solid var(--tab-accent, #b45309);
 }
 
 /* Semantic indeterminate <progress> loading spinner */

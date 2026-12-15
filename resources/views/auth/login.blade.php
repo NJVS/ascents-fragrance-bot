@@ -1,14 +1,18 @@
 <!DOCTYPE html>
-<html lang="{{ str_replace('_', '-', app()->getLocale()) }}" class="h-full bg-stone-100">
+<html lang="{{ str_replace('_', '-', app()->getLocale()) }}" class="h-full bg-surface">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="referrer" content="strict-origin-when-cross-origin">
     <title>Admin Login | áscents FRAGRANCE</title>
 
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Red+Hat+Mono:wght@400;500;600&family=Wix+Madefor+Display:wght@500;600;700&display=swap" rel="stylesheet">
+
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
-<body class="min-h-full flex flex-col justify-center py-12 sm:px-6 lg:px-8 text-stone-900 antialiased">
+<body class="min-h-full flex flex-col justify-center py-12 sm:px-6 lg:px-8 bg-surface text-on-surface font-sans antialiased">
     <main id="main-content" class="w-full">
         <div class="sm:mx-auto sm:w-full sm:max-w-md text-center px-4">
             <h1 class="flex justify-center">
@@ -20,13 +24,13 @@
                     class="h-14 w-auto object-contain"
                 />
             </h1>
-            <p class="mt-2 text-xs text-stone-500">
-                Meta Business Suite AI Concierge &bull; Admin Portal
+            <p class="mt-2.5 text-xs text-on-surface-variant">
+                Meta Business Suite AI Inbox &bull; Admin Portal
             </p>
         </div>
 
         <div class="mt-8 sm:mx-auto sm:w-full sm:max-w-md px-4 sm:px-0">
-            <div class="bg-white py-8 px-6 shadow-sm rounded-2xl border border-stone-200/80 sm:px-10 space-y-6">
+            <div class="bg-surface-card py-8 px-6 shadow-xs rounded-2xl border border-outline-variant sm:px-10 space-y-6">
                 @if (session('oauth_error'))
                     <div class="rounded-xl bg-rose-50 border border-rose-200 p-4 text-xs text-rose-800 flex items-start gap-2.5" role="alert">
                         <svg aria-hidden="true" class="w-4 h-4 text-rose-600 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -107,7 +111,7 @@
 
                     <button
                         type="submit"
-                        class="w-full flex justify-center items-center rounded-xl bg-stone-900 px-4 py-2.5 min-h-11 text-xs font-semibold text-white shadow-xs hover:bg-stone-800 transition cursor-pointer"
+                        class="w-full flex justify-center items-center rounded-xl bg-primary hover:bg-primary-hover px-4 py-2.5 min-h-[44px] text-sm font-medium text-white shadow-2xs transition cursor-pointer"
                     >
                         Sign In to Dashboard
                     </button>

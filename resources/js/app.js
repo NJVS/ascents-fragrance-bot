@@ -170,6 +170,10 @@ window.ascentsThreadViewer = (csrfToken) => ({
         const dialog = this.$refs.threadDialog;
         if (dialog && !dialog.open) {
             dialog.showModal();
+        } else if (this.$refs.threadPanel && window.innerWidth < 1024) {
+            this.$nextTick(() => {
+                this.$refs.threadPanel?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            });
         }
 
         const cached = this.cache.get(id);
