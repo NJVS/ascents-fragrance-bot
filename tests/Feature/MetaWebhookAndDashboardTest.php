@@ -445,7 +445,10 @@ Tagaytay OOTF FAQ | When client asks for Tagaytay out-of-town fee | Hello {name}
 Rush Booking Policy | When client asks about rush bookings | Hello {name}! ✨ We accept rush bookings up to 5 days prior.
 TEXT;
 
-        Livewire::test(TemplateManager::class)
+        $admin = User::where('role', 'admin')->firstOrFail();
+
+        Livewire::actingAs($admin)
+            ->test(TemplateManager::class)
             ->call('openBulkImportModal')
             ->set('bulkImportText', $bulkPayload)
             ->call('processBulkImport')
@@ -460,7 +463,8 @@ TEXT;
         $this->assertStringContainsString('Hello Camille! ✨ Tagaytay OOTF is ₱1,500.', $compiled);
 
         // Mute the template and ensure it is no longer injected
-        Livewire::test(TemplateManager::class)
+        Livewire::actingAs($admin)
+            ->test(TemplateManager::class)
             ->call('toggleActive', $template->id);
 
         $this->assertFalse($template->fresh()->is_active);
@@ -506,7 +510,10 @@ TEXT;
             ], 200),
         ]);
 
-        Livewire::test(StyleAnalyzer::class)
+        $admin = User::where('role', 'admin')->firstOrFail();
+
+        Livewire::actingAs($admin)
+            ->test(StyleAnalyzer::class)
             ->call('fetchFromMetaGraphApi')
             ->assertSee('Successfully fetched recent conversation threads')
             ->call('analyzeStyle')
@@ -1563,5 +1570,111 @@ REPLY;
         $this->assertStringNotContainsString('has requested a call', (string) $serializedHistory);
         $this->assertStringNotContainsString('automated welcome message', (string) $serializedHistory);
         $this->assertStringContainsString('Thank you!', (string) $serializedHistory);
+    }
+
+    public function test_non_admin_cannot_edit_prompt_model_or_templates_and_admin_can_select_available_gemini_models(): void
+    {
+        $admin = User::where('role', 'admin')->firstOrFail();
+        $reviewer = User::create([
+            'name' => 'Meta App Reviewer',
+            'email' => 'reviewer@ascentsfragrance.com',
+            'role' => 'developer',
+            'status' => 'active',
+            'password' => 'secret123',
+        ]);
+
+        config()->set('services.gemini.api_key', 'test-gemini-key');
+        Cache::forget('gemini_available_chat_models');
+
+        Http::fake([
+            'generativelanguage.googleapis.com/v1beta/models*' => Http::response([
+                'models' => [
+                    [
+                        'name' => 'models/gemini-3.5-flash-lite',
+                        'displayName' => 'Gemini 3.5 Flash Lite',
+                        'supportedGenerationMethods' => ['generateContent'],
+                    ],
+                    [
+                        'name' => 'models/gemini-3.5-flash',
+                        'displayName' => 'Gemini 3.5 Flash',
+                        'supportedGenerationMethods' => ['generateContent'],
+                    ],
+                    [
+                        'name' => 'models/gemini-2.5-flash-preview-tts',
+                        'displayName' => 'Gemini 2.5 Flash Preview TTS',
+                        'supportedGenerationMethods' => ['generateContent'],
+                    ],
+                    [
+                        'name' => 'models/gemini-2.5-flash-image',
+                        'displayName' => 'Nano Banana',
+                        'supportedGenerationMethods' => ['generateContent'],
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        $originalPrompt = BotSetting::current()->system_prompt;
+        $originalModel = BotSetting::current()->model_name;
+
+        // 1. Developer/Reviewer sees read-only view, cannot save prompt or model, but CAN toggle Kill-Switch
+        Livewire::actingAs($reviewer)
+            ->test(BotSettingsManager::class, ['mode' => 'prompt'])
+            ->assertSee('View only')
+            ->assertDontSee('Save Configuration')
+            ->assertSee('Gemini 3.5 Flash (gemini-3.5-flash)')
+            ->assertDontSee('gemini-2.5-flash-preview-tts')
+            ->assertDontSee('gemini-2.5-flash-image')
+            ->set('systemPrompt', 'Unauthorized prompt edit attempt by developer')
+            ->set('modelName', 'gemini-3.5-flash')
+            ->call('saveSettings')
+            ->assertHasErrors(['systemPrompt']);
+
+        $this->assertSame($originalPrompt, BotSetting::current()->fresh()->system_prompt);
+        $this->assertSame($originalModel, BotSetting::current()->fresh()->model_name);
+
+        Livewire::actingAs($reviewer)
+            ->test(BotSettingsManager::class, ['mode' => 'kill-switch'])
+            ->call('requestToggleConfirmation')
+            ->call('confirmToggleBotStatus')
+            ->assertSet('isEnabled', false);
+        $this->assertFalse(BotSetting::current()->fresh()->is_enabled);
+
+        // 2. Developer/Reviewer cannot overwrite System Prompt via Style Extractor
+        Livewire::actingAs($reviewer)
+            ->test(StyleAnalyzer::class)
+            ->set('extractedRuleset', 'Unauthorized extracted ruleset')
+            ->call('saveRulesetToSystemPrompt', 'replace')
+            ->assertSee('Only administrators can update the System Prompt.');
+        $this->assertSame($originalPrompt, BotSetting::current()->fresh()->system_prompt);
+
+        // 3. Developer/Reviewer cannot mutate Saved Reply Templates (view/copy only)
+        $existingTemplate = ReplyTemplate::firstOrFail();
+        $initialActive = (bool) $existingTemplate->is_active;
+        $initialCount = ReplyTemplate::count();
+
+        Livewire::actingAs($reviewer)
+            ->test(TemplateManager::class)
+            ->assertSee('View only')
+            ->assertDontSee('New Template')
+            ->call('openCreateForm')
+            ->assertSet('showForm', false)
+            ->call('toggleActive', $existingTemplate->id)
+            ->call('deleteTemplate', $existingTemplate->id);
+
+        $this->assertSame($initialActive, (bool) $existingTemplate->fresh()->is_active);
+        $this->assertSame($initialCount, ReplyTemplate::count());
+
+        // 4. Admin can pick an available Gemini model from the dropdown and save both prompt & model
+        Livewire::actingAs($admin)
+            ->test(BotSettingsManager::class, ['mode' => 'prompt'])
+            ->assertSee('Save Configuration')
+            ->assertSee('Refresh list')
+            ->set('modelName', 'gemini-3.5-flash')
+            ->set('systemPrompt', $originalPrompt."\n\nAdmin verified update.")
+            ->call('saveSettings')
+            ->assertHasNoErrors();
+
+        $this->assertSame('gemini-3.5-flash', BotSetting::current()->fresh()->model_name);
+        $this->assertStringContainsString('Admin verified update.', BotSetting::current()->fresh()->system_prompt);
     }
 }

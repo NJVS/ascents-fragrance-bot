@@ -45,24 +45,30 @@
                 {{ $showPreviewModal ? 'Hide Preview' : 'Preview Injected' }}
             </button>
 
-            <button
-                type="button"
-                wire:click="openBulkImportModal"
-                class="inline-flex items-center justify-center min-h-[44px] px-3.5 py-2 rounded-xl bg-surface-card border border-outline-variant text-xs font-semibold text-on-surface hover:bg-surface-container transition cursor-pointer"
-            >
-                Bulk Import
-            </button>
+            @if($isAdmin)
+                <button
+                    type="button"
+                    wire:click="openBulkImportModal"
+                    class="inline-flex items-center justify-center min-h-[44px] px-3.5 py-2 rounded-xl bg-surface-card border border-outline-variant text-xs font-semibold text-on-surface hover:bg-surface-container transition cursor-pointer"
+                >
+                    Bulk Import
+                </button>
 
-            <button
-                type="button"
-                wire:click="openCreateForm"
-                class="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl bg-primary hover:bg-primary-hover text-sm font-medium text-white shadow-2xs transition cursor-pointer"
-            >
-                <svg aria-hidden="true" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-                </svg>
-                <span>New Template</span>
-            </button>
+                <button
+                    type="button"
+                    wire:click="openCreateForm"
+                    class="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl bg-primary hover:bg-primary-hover text-sm font-medium text-white shadow-2xs transition cursor-pointer"
+                >
+                    <svg aria-hidden="true" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+                    </svg>
+                    <span>New Template</span>
+                </button>
+            @else
+                <span class="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1 rounded-full bg-surface-container border border-outline-variant text-xs font-semibold text-on-surface-variant">
+                    View only &bull; Admin required to edit
+                </span>
+            @endif
         </div>
     </div>
 
@@ -362,32 +368,34 @@
                             <span x-text="copiedId === {{ $template->id }} ? 'Copied' : 'Copy Reply'"></span>
                         </button>
 
-                        <div class="flex items-center gap-1.5">
-                            <button
-                                type="button"
-                                wire:click="toggleActive({{ $template->id }})"
-                                aria-label="{{ $template->is_active ? 'Mute' : 'Activate' }} {{ $template->title }}"
-                                class="min-h-[40px] px-3 rounded-xl border text-xs font-semibold transition cursor-pointer {{ $template->is_active ? 'border-amber-accent/25 bg-amber-container text-on-amber-container hover:bg-amber-container/80' : 'border-emerald-live/25 bg-live-container text-on-live-container hover:bg-live-container/80' }}"
-                            >
-                                {{ $template->is_active ? 'Mute' : 'Activate' }}
-                            </button>
-                            <button
-                                type="button"
-                                wire:click="editTemplate({{ $template->id }})"
-                                aria-label="Edit {{ $template->title }}"
-                                class="min-h-[40px] px-3 rounded-xl text-xs font-semibold text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition cursor-pointer"
-                            >
-                                Edit
-                            </button>
-                            <button
-                                type="button"
-                                wire:click="deleteTemplate({{ $template->id }})"
-                                aria-label="Delete {{ $template->title }}"
-                                class="min-h-[40px] px-3 rounded-xl text-xs font-semibold text-rose-alert hover:bg-rose-container transition cursor-pointer"
-                            >
-                                Delete
-                            </button>
-                        </div>
+                        @if($isAdmin)
+                            <div class="flex items-center gap-1.5">
+                                <button
+                                    type="button"
+                                    wire:click="toggleActive({{ $template->id }})"
+                                    aria-label="{{ $template->is_active ? 'Mute' : 'Activate' }} {{ $template->title }}"
+                                    class="min-h-[40px] px-3 rounded-xl border text-xs font-semibold transition cursor-pointer {{ $template->is_active ? 'border-amber-accent/25 bg-amber-container text-on-amber-container hover:bg-amber-container/80' : 'border-emerald-live/25 bg-live-container text-on-live-container hover:bg-live-container/80' }}"
+                                >
+                                    {{ $template->is_active ? 'Mute' : 'Activate' }}
+                                </button>
+                                <button
+                                    type="button"
+                                    wire:click="editTemplate({{ $template->id }})"
+                                    aria-label="Edit {{ $template->title }}"
+                                    class="min-h-[40px] px-3 rounded-xl text-xs font-semibold text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition cursor-pointer"
+                                >
+                                    Edit
+                                </button>
+                                <button
+                                    type="button"
+                                    wire:click="deleteTemplate({{ $template->id }})"
+                                    aria-label="Delete {{ $template->title }}"
+                                    class="min-h-[40px] px-3 rounded-xl text-xs font-semibold text-rose-alert hover:bg-rose-container transition cursor-pointer"
+                                >
+                                    Delete
+                                </button>
+                            </div>
+                        @endif
                     </div>
                 </article>
             @empty

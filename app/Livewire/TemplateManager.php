@@ -38,14 +38,31 @@ class TemplateManager extends Component
         ];
     }
 
+    protected function isAdmin(): bool
+    {
+        return auth()->user()?->role === 'admin';
+    }
+
     public function openCreateForm(): void
     {
+        if (! $this->isAdmin()) {
+            $this->flashMessage = 'Only administrators can create or edit Saved Reply templates.';
+
+            return;
+        }
+
         $this->resetForm();
         $this->showForm = true;
     }
 
     public function openBulkImportModal(): void
     {
+        if (! $this->isAdmin()) {
+            $this->flashMessage = 'Only administrators can import Saved Reply templates.';
+
+            return;
+        }
+
         $this->resetValidation();
         $this->showBulkImportModal = true;
     }
@@ -71,6 +88,12 @@ BULK;
      */
     public function processBulkImport(): void
     {
+        if (! $this->isAdmin()) {
+            $this->flashMessage = 'Only administrators can import Saved Reply templates.';
+
+            return;
+        }
+
         $this->validate([
             'bulkImportText' => ['required', 'string', 'min:10'],
         ]);
@@ -127,12 +150,24 @@ BULK;
 
     public function seedStandardTemplates(): void
     {
+        if (! $this->isAdmin()) {
+            $this->flashMessage = 'Only administrators can seed Saved Reply templates.';
+
+            return;
+        }
+
         app(ReplyTemplateSeeder::class)->run();
         $this->flashMessage = 'Seeded standard áscents FRAGRANCE booth packages, pricing & scent accord templates (with {name} placeholders).';
     }
 
     public function editTemplate(int $id): void
     {
+        if (! $this->isAdmin()) {
+            $this->flashMessage = 'Only administrators can edit Saved Reply templates.';
+
+            return;
+        }
+
         $template = ReplyTemplate::findOrFail($id);
 
         $this->editingId = $template->id;
@@ -145,6 +180,12 @@ BULK;
 
     public function saveTemplate(): void
     {
+        if (! $this->isAdmin()) {
+            $this->flashMessage = 'Only administrators can save Saved Reply templates.';
+
+            return;
+        }
+
         $validated = $this->validate();
 
         $payload = [
@@ -168,6 +209,12 @@ BULK;
 
     public function toggleActive(int $id): void
     {
+        if (! $this->isAdmin()) {
+            $this->flashMessage = 'Only administrators can mute or activate Saved Reply templates.';
+
+            return;
+        }
+
         $template = ReplyTemplate::findOrFail($id);
         $template->update([
             'is_active' => ! $template->is_active,
@@ -180,6 +227,12 @@ BULK;
 
     public function deleteTemplate(int $id): void
     {
+        if (! $this->isAdmin()) {
+            $this->flashMessage = 'Only administrators can delete Saved Reply templates.';
+
+            return;
+        }
+
         $template = ReplyTemplate::findOrFail($id);
         $deletedTitle = $template->title;
         $template->delete();
@@ -217,6 +270,7 @@ BULK;
             'templates' => $templates,
             'activeCount' => $templates->where('is_active', true)->count(),
             'compiledSection' => ReplyTemplate::appendActiveTemplatesToPrompt('', 'Maria'),
+            'isAdmin' => $this->isAdmin(),
         ]);
     }
 }

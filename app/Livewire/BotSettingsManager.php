@@ -5,8 +5,10 @@ namespace App\Livewire;
 use App\Models\BotSetting;
 use App\Models\ReplyTemplate;
 use App\Services\GeminiResponseParser;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Livewire\Attributes\Computed;
 use Livewire\Attributes\On;
 use Livewire\Component;
 use Throwable;
@@ -118,8 +120,57 @@ class BotSettingsManager extends Component
             : 'Global AI Auto-Responder is now PAUSED (Kill-Switch Engaged).';
     }
 
+    #[Computed]
+    public function isAdmin(): bool
+    {
+        return auth()->user()?->role === 'admin';
+    }
+
+    /**
+     * Return available chat-capable Gemini models (live-fetched from /v1beta/models and cached 6h,
+     * with a safe curated fallback list and guaranteed inclusion of the currently saved model).
+     *
+     * @return array<string, string>
+     */
+    #[Computed]
+    public function availableModels(): array
+    {
+        $models = Cache::remember('gemini_available_chat_models', now()->addHours(6), function (): array {
+            $fetched = $this->fetchGeminiChatModels();
+
+            return ! empty($fetched) ? $fetched : $this->fallbackGeminiModels();
+        });
+
+        $current = trim($this->modelName);
+        if ($current !== '' && ! isset($models[$current])) {
+            $models = [$current => $current] + $models;
+        }
+
+        return $models;
+    }
+
+    public function refreshAvailableModels(): void
+    {
+        if (! $this->isAdmin) {
+            return;
+        }
+
+        Cache::forget('gemini_available_chat_models');
+        unset($this->availableModels);
+        $this->statusMessage = 'Refreshed available Gemini models list.';
+    }
+
     public function saveSettings(): void
     {
+        if (! $this->isAdmin) {
+            $settings = BotSetting::current();
+            $this->systemPrompt = (string) $settings->system_prompt;
+            $this->modelName = (string) ($settings->model_name ?: 'gemini-3.5-flash-lite');
+            $this->addError('systemPrompt', 'Only administrators can edit Brand Persona & Concierge Rules or change the Gemini Model.');
+
+            return;
+        }
+
         $validated = $this->validate([
             'isEnabled' => ['required', 'boolean'],
             'systemPrompt' => ['required', 'string', 'min:10'],
@@ -135,6 +186,95 @@ class BotSettingsManager extends Component
 
         $this->dispatch('system-prompt-updated');
         $this->statusMessage = 'System prompt & model settings saved successfully.';
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function fetchGeminiChatModels(): array
+    {
+        $apiKey = trim((string) config('services.gemini.api_key', ''));
+        if ($apiKey === '' || $apiKey === 'your_gemini_api_key_here') {
+            return [];
+        }
+
+        try {
+            $response = Http::timeout(8)->get('https://generativelanguage.googleapis.com/v1beta/models', [
+                'key' => $apiKey,
+                'pageSize' => 100,
+            ]);
+
+            if (! $response->successful()) {
+                return [];
+            }
+
+            $excludedFragments = [
+                '-tts',
+                '-image',
+                'nano-banana',
+                'transcribe',
+                'robotics',
+                'computer-use',
+                'customtools',
+                'omni',
+                'embedding',
+                'aqa',
+            ];
+
+            $models = [];
+            foreach ($response->json('models', []) as $model) {
+                if (! is_array($model)) {
+                    continue;
+                }
+
+                $methods = $model['supportedGenerationMethods'] ?? [];
+                if (! is_array($methods) || ! in_array('generateContent', $methods, true)) {
+                    continue;
+                }
+
+                $id = str_replace('models/', '', trim((string) ($model['name'] ?? '')));
+                if ($id === '' || ! str_starts_with($id, 'gemini-')) {
+                    continue;
+                }
+
+                $lower = mb_strtolower($id);
+                $skip = false;
+                foreach ($excludedFragments as $fragment) {
+                    if (str_contains($lower, $fragment)) {
+                        $skip = true;
+                        break;
+                    }
+                }
+                if ($skip) {
+                    continue;
+                }
+
+                $displayName = trim((string) ($model['displayName'] ?? ''));
+                $models[$id] = $displayName !== '' ? "{$displayName} ({$id})" : $id;
+            }
+
+            return $models;
+        } catch (Throwable) {
+            return [];
+        }
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function fallbackGeminiModels(): array
+    {
+        return [
+            'gemini-3.5-flash-lite' => 'Gemini 3.5 Flash Lite (gemini-3.5-flash-lite)',
+            'gemini-3.5-flash' => 'Gemini 3.5 Flash (gemini-3.5-flash)',
+            'gemini-3.1-flash-lite' => 'Gemini 3.1 Flash Lite (gemini-3.1-flash-lite)',
+            'gemini-3.1-pro-preview' => 'Gemini 3.1 Pro Preview (gemini-3.1-pro-preview)',
+            'gemini-2.5-flash-lite' => 'Gemini 2.5 Flash-Lite (gemini-2.5-flash-lite)',
+            'gemini-2.5-flash' => 'Gemini 2.5 Flash (gemini-2.5-flash)',
+            'gemini-2.5-pro' => 'Gemini 2.5 Pro (gemini-2.5-pro)',
+            'gemini-flash-lite-latest' => 'Gemini Flash-Lite Latest (gemini-flash-lite-latest)',
+            'gemini-flash-latest' => 'Gemini Flash Latest (gemini-flash-latest)',
+        ];
     }
 
     public function testPrompt(): void

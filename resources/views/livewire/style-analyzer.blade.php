@@ -119,21 +119,27 @@
                     </div>
 
                     <div class="flex flex-wrap items-center gap-2 shrink-0">
-                        <button
-                            type="button"
-                            wire:click="saveRulesetToSystemPrompt('append')"
-                            class="inline-flex items-center justify-center min-h-[44px] rounded-xl bg-emerald-live hover:bg-on-live-container px-4 py-2 text-xs font-semibold text-white shadow-2xs transition cursor-pointer"
-                        >
-                            One-Click Append to Prompt
-                        </button>
+                        @if($isAdmin)
+                            <button
+                                type="button"
+                                wire:click="saveRulesetToSystemPrompt('append')"
+                                class="inline-flex items-center justify-center min-h-[44px] rounded-xl bg-emerald-live hover:bg-on-live-container px-4 py-2 text-xs font-semibold text-white shadow-2xs transition cursor-pointer"
+                            >
+                                One-Click Append to Prompt
+                            </button>
 
-                        <button
-                            type="button"
-                            wire:click="saveRulesetToSystemPrompt('replace')"
-                            class="inline-flex items-center justify-center min-h-[44px] rounded-xl border border-outline-variant bg-surface-card hover:bg-surface-container px-4 py-2 text-xs font-semibold text-on-surface transition cursor-pointer"
-                        >
-                            Replace System Prompt
-                        </button>
+                            <button
+                                type="button"
+                                wire:click="saveRulesetToSystemPrompt('replace')"
+                                class="inline-flex items-center justify-center min-h-[44px] rounded-xl border border-outline-variant bg-surface-card hover:bg-surface-container px-4 py-2 text-xs font-semibold text-on-surface transition cursor-pointer"
+                            >
+                                Replace System Prompt
+                            </button>
+                        @else
+                            <span class="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1 rounded-full bg-surface-container border border-outline-variant text-xs font-semibold text-on-surface-variant">
+                                View only &bull; Admin required to save to prompt
+                            </span>
+                        @endif
                     </div>
                 </div>
 
@@ -143,7 +149,8 @@
                         id="extracted-ruleset"
                         wire:model="extractedRuleset"
                         rows="10"
-                        class="w-full rounded-xl border border-outline-variant bg-surface p-4 font-mono text-base sm:text-xs leading-relaxed text-on-surface focus:bg-surface-card focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary custom-scroller"
+                        @readonly(! $isAdmin)
+                        class="w-full rounded-xl border border-outline-variant p-4 font-mono text-base sm:text-xs leading-relaxed text-on-surface focus:outline-none custom-scroller {{ $isAdmin ? 'bg-surface focus:bg-surface-card focus:border-primary focus:ring-1 focus:ring-primary' : 'bg-surface-container/60 cursor-default' }}"
                     ></textarea>
                 </div>
             </div>

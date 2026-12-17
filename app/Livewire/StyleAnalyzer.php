@@ -210,10 +210,16 @@ PROMPT;
     }
 
     /**
-     * One-click save the extracted Tone & FAQ Ruleset into bot_settings.system_prompt.
+     * One-click save the extracted Tone & FAQ Ruleset into bot_settings.system_prompt (Admin only).
      */
     public function saveRulesetToSystemPrompt(string $mode = 'append'): void
     {
+        if (auth()->user()?->role !== 'admin') {
+            $this->errorMessage = 'Only administrators can update the System Prompt.';
+
+            return;
+        }
+
         $this->validate([
             'extractedRuleset' => ['required', 'string', 'min:10'],
         ]);
@@ -284,7 +290,9 @@ PROMPT;
 
     public function render()
     {
-        return view('livewire.style-analyzer');
+        return view('livewire.style-analyzer', [
+            'isAdmin' => auth()->user()?->role === 'admin',
+        ]);
     }
 }
 
